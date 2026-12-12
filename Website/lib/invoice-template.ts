@@ -365,7 +365,7 @@ export function generateTaxInvoiceHtml(bill: any, copyOverride?: string): string
       <div class="sign-box"><div>Certified that the particulars given above are true and correct</div><div>For Vishawkarma Steel Udyog</div><div style="margin-top:14px;">Authorised Signatory</div></div>
     </div>
   </div>
-  <div class="dev-credit">Software Developed By : Einix Infotech Pvt. Ltd. ,Hisar Road Sirsa (Haryana-125055), Ph. 9050073902</div>
+  <div class="dev-credit">Software Developed By : H2 Tech Labs, Uttar Pradesh Ph. 6386944454, 7309778893</div>
 </body>
 </html>`;
 }

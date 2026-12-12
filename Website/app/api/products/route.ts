@@ -120,3 +120,43 @@ export async function POST(request: NextRequest) {
     );
   }
 }
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const token = request.cookies.get('ims_session')?.value;
+    const payload = verifyToken(token || '');
+
+    if (!payload || payload.role !== 'ADMIN') {
+      return NextResponse.json({ error: 'Unauthorized: Admin access required' }, { status: 403 });
+    }
+
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get('id');
+
+    if (!id) {
+      return NextResponse.json({ error: 'Product ID is required' }, { status: 400 });
+    }
+
+    // Verify product exists
+    const checkRes = await query('SELECT * FROM products WHERE id = $1', [id]);
+    if (checkRes.rows.length === 0) {
+      return NextResponse.json({ error: 'Product not found' }, { status: 404 });
+    }
+
+    // Check if any bills reference this product
+    const billsCheck = await query('SELECT id FROM bills WHERE product_id = $1 LIMIT 1', [id]);
+    if (billsCheck.rows.length === 0) {
+      await query('DELETE FROM products WHERE id = $1', [id]);
+      return NextResponse.json({ success: true, message: 'Product deleted permanently' });
+    } else {
+      await query('UPDATE products SET is_active = FALSE WHERE id = $1', [id]);
+      return NextResponse.json({ success: true, message: 'Product deactivated and removed from catalog' });
+    }
+  } catch (error: any) {
+    console.error('Delete product error:', error);
+    return NextResponse.json(
+      { error: error.message || 'Failed to remove product' },
+      { status: 500 }
+    );
+  }
+}

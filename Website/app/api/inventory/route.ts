@@ -404,3 +404,46 @@ export async function PATCH(request: NextRequest) {
     );
   }
 }
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const token = request.cookies.get('ims_session')?.value;
+    const payload = verifyToken(token || '');
+
+    if (!payload || payload.role !== 'ADMIN') {
+      return NextResponse.json({ error: 'Unauthorized: Admin access required' }, { status: 403 });
+    }
+
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get('id');
+
+    if (!id) {
+      return NextResponse.json({ error: 'Material variant ID is required' }, { status: 400 });
+    }
+
+    // Verify item exists
+    const checkRes = await query('SELECT * FROM material_variants WHERE id = $1', [id]);
+    if (checkRes.rows.length === 0) {
+      return NextResponse.json({ error: 'Material variant not found' }, { status: 404 });
+    }
+
+    // Check if it is used in any bill_items
+    const billItemsCheck = await query('SELECT id FROM bill_items WHERE material_variant_id = $1 LIMIT 1', [id]);
+    if (billItemsCheck.rows.length === 0) {
+      // Safe to hard delete: delete ledger entries first (e.g. initial receipt or accidental test additions), then variant
+      await query('DELETE FROM inventory_ledger WHERE material_variant_id = $1', [id]);
+      await query('DELETE FROM material_variants WHERE id = $1', [id]);
+      return NextResponse.json({ success: true, message: 'Item deleted permanently from inventory' });
+    } else {
+      // Deactivate it so it is removed from active inventory and lists
+      await query('UPDATE material_variants SET is_active = FALSE WHERE id = $1', [id]);
+      return NextResponse.json({ success: true, message: 'Item deactivated and removed from active inventory' });
+    }
+  } catch (error: any) {
+    console.error('Delete material variant error:', error);
+    return NextResponse.json(
+      { error: error.message || 'Failed to remove material item' },
+      { status: 500 }
+    );
+  }
+}

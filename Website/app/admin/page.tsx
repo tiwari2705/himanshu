@@ -31,8 +31,13 @@ import {
   Sun,
   Moon,
   LayoutGrid,
+  Calculator,
+  Trash2,
+  ChevronRight,
+  AlertCircle,
 } from 'lucide-react';
-import { openAndPrintTaxInvoice } from '@/lib/invoice-template';
+import { calculateRunningFeet, calculateGst, FrameFormulaType } from '@/lib/calculations';
+import { INDIAN_STATES, getDefaultHsnAndUom, openAndPrintTaxInvoice } from '@/lib/invoice-template';
 
 function ImsCubeLogo({ className = 'w-8 h-8' }: { className?: string }) {
   return (
@@ -189,13 +194,94 @@ interface ProductMaster {
   is_active: boolean;
 }
 
+export interface ItemMaterialComponent {
+  id: string;
+  materialVariantId: string;
+  useItemDimensions: boolean;
+  customLength: string;
+  customBreadth: string;
+  inputLengthFeet: string;
+  inputWeightKg: string;
+  quantityConsumed: string;
+  rate: string;
+  itemPrice: string;
+  hsnCode: string;
+  uom: string;
+}
+
+export interface ManufacturedItemState {
+  id: string;
+  productId: string;
+  pieceCount: string;
+  inputLength: string;
+  inputBreadth: string;
+  itemPrice: string;
+  materials: ItemMaterialComponent[];
+}
+
+const createDefaultMaterialAdmin = (variantId: string = '', cat?: string, prodName?: string): ItemMaterialComponent => {
+  const def = getDefaultHsnAndUom(cat, prodName);
+  return {
+    id: Math.random().toString(36).substring(2, 9),
+    materialVariantId: variantId,
+    useItemDimensions: true,
+    customLength: '7',
+    customBreadth: '3',
+    inputLengthFeet: '',
+    inputWeightKg: '',
+    quantityConsumed: '',
+    rate: '',
+    itemPrice: '',
+    hsnCode: def.hsn,
+    uom: def.uom,
+  };
+};
+
+const createDefaultItemAdmin = (prodId: string = '', variantId: string = '', cat?: string, prodName?: string): ManufacturedItemState => {
+  return {
+    id: Math.random().toString(36).substring(2, 9),
+    productId: prodId,
+    pieceCount: '1',
+    inputLength: '7',
+    inputBreadth: '3',
+    itemPrice: '',
+    materials: [createDefaultMaterialAdmin(variantId, cat, prodName)],
+  };
+};
+
 export default function AdminPortalPage() {
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [activeTab, setActiveTab] = useState<'queue' | 'inventory' | 'history' | 'scrap' | 'workers' | 'masters'>('queue');
+  const [activeTab, setActiveTab] = useState<'queue' | 'inventory' | 'history' | 'scrap' | 'workers' | 'masters' | 'generate'>('queue');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(false);
+
+  // Form states for Bill Generation in Admin Portal
+  const [selectedProductId, setSelectedProductId] = useState('');
+  const [showNewProductBox, setShowNewProductBox] = useState(false);
+  const [newProductName, setNewProductName] = useState('');
+  const [newProductFormula, setNewProductFormula] = useState<FrameFormulaType>('DOOR_2L_PLUS_B');
+  const [savingNewProduct, setSavingNewProduct] = useState(false);
+
+  const [customerName, setCustomerName] = useState('');
+  const [partyAddress, setPartyAddress] = useState('');
+  const [partyGstin, setPartyGstin] = useState('');
+  const [partyState, setPartyState] = useState('Haryana');
+  const [partyStateCode, setPartyStateCode] = useState('06');
+  const [invoiceType, setInvoiceType] = useState('Credit');
+  const [transportMode, setTransportMode] = useState('Intra');
+  const [vehicleNumber, setVehicleNumber] = useState('');
+  const [placeOfSupply, setPlaceOfSupply] = useState('');
+  const [narration, setNarration] = useState('');
+
+  const [sellingPrice, setSellingPrice] = useState('');
+  const [gstRate, setGstRate] = useState('0');
+  const [manufacturedItems, setManufacturedItems] = useState<ManufacturedItemState[]>([
+    createDefaultItemAdmin('', ''),
+  ]);
+  const [submittingAdminBill, setSubmittingAdminBill] = useState(false);
+  const [adminBillFormError, setAdminBillFormError] = useState('');
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -238,6 +324,7 @@ export default function AdminPortalPage() {
   const [newMasterProductName, setNewMasterProductName] = useState('');
   const [newMasterFormula, setNewMasterFormula] = useState('DOOR_2L_PLUS_B');
   const [creatingMasterProduct, setCreatingMasterProduct] = useState(false);
+  const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
   const [bomEdits, setBomEdits] = useState<Record<string, string>>({});
   const [savingBomId, setSavingBomId] = useState<string | null>(null);
 
@@ -281,6 +368,504 @@ export default function AdminPortalPage() {
   const [scrapSaleAmountInr, setScrapSaleAmountInr] = useState('');
   const [scrapSaleNotes, setScrapSaleNotes] = useState('');
   const [savingScrapSale, setSavingScrapSale] = useState(false);
+  const [deletingVariantId, setDeletingVariantId] = useState<string | null>(null);
+
+  // Helper to calculate dimensional or non-dimensional consumption for a single material component (Admin)
+  const calculateMaterialDetailsAdmin = (
+    mat: ItemMaterialComponent,
+    parentItem: ManufacturedItemState,
+    v: InventoryItem | undefined,
+    formula: FrameFormulaType
+  ) => {
+    if (!v) {
+      return {
+        feet: 0,
+        autoFeet: 0,
+        autoWeightKg: 0,
+        finalWeightKg: 0,
+        actualConsumed: 0,
+        lineCost: 0,
+        isDimensional: false,
+      };
+    }
+
+    const isDimensional = v.category === 'COIL' || v.category === 'PIPE' || v.base_unit === 'FEET';
+    const pcs = Math.max(1, parseInt(parentItem.pieceCount || '1', 10) || 1);
+    const unitCost = Number(v.unit_cost_inr) || 0;
+
+    if (isDimensional) {
+      const l = mat.useItemDimensions ? (parseFloat(parentItem.inputLength) || 0) : (parseFloat(mat.customLength) || 0);
+      const b = mat.useItemDimensions ? (parseFloat(parentItem.inputBreadth) || 0) : (parseFloat(mat.customBreadth) || 0);
+      const autoFeet = calculateRunningFeet(formula, l, b, pcs);
+      const explicitFeet = parseFloat(mat.inputLengthFeet);
+      const finalFeet = !isNaN(explicitFeet) && explicitFeet > 0 ? explicitFeet : autoFeet;
+
+      const bomGrams = Number(v.bom_weight_per_foot_grams) || (v.base_unit === 'GRAM' ? 1000 : 0);
+      const autoWeightGrams = finalFeet * bomGrams;
+      const autoWeightKg = autoWeightGrams / 1000.0;
+      const explicitKg = parseFloat(mat.inputWeightKg);
+      const finalWeightKg = !isNaN(explicitKg) && explicitKg > 0 ? explicitKg : autoWeightKg;
+
+      let actualConsumed = 0;
+      let lineCost = 0;
+      if (v.base_unit === 'GRAM') {
+        actualConsumed = finalWeightKg * 1000.0;
+        lineCost = actualConsumed * unitCost;
+      } else if (v.base_unit === 'FEET') {
+        actualConsumed = finalFeet;
+        lineCost = finalFeet * unitCost;
+      } else {
+        actualConsumed = finalWeightKg;
+        lineCost = finalWeightKg * unitCost;
+      }
+
+      return {
+        feet: finalFeet,
+        autoFeet,
+        autoWeightKg,
+        finalWeightKg,
+        actualConsumed,
+        lineCost,
+        isDimensional: true,
+      };
+    } else {
+      const qty = parseFloat(mat.quantityConsumed) || parseFloat(mat.inputWeightKg) || 0;
+      const finalWeightKg = v.base_unit === 'KG' ? qty : 0;
+      const actualConsumed = qty;
+      const lineCost = qty * unitCost;
+
+      return {
+        feet: 0,
+        autoFeet: 0,
+        autoWeightKg: 0,
+        finalWeightKg,
+        actualConsumed,
+        lineCost,
+        isDimensional: false,
+      };
+    }
+  };
+
+  // Item & Material Handlers (Admin)
+  const addManufacturedItemAdmin = () => {
+    const firstP = products[0]?.id || '';
+    const firstV = inventory[0]?.id || '';
+    const def = getDefaultHsnAndUom(inventory[0]?.category, products[0]?.name);
+    setManufacturedItems((prev) => [
+      ...prev,
+      {
+        id: Math.random().toString(36).substring(2, 9),
+        productId: firstP,
+        pieceCount: '1',
+        inputLength: '7',
+        inputBreadth: '3',
+        itemPrice: '',
+        materials: [
+          {
+            id: Math.random().toString(36).substring(2, 9),
+            materialVariantId: firstV,
+            useItemDimensions: true,
+            customLength: '7',
+            customBreadth: '3',
+            inputLengthFeet: '',
+            inputWeightKg: '',
+            quantityConsumed: '',
+            rate: '',
+            itemPrice: '',
+            hsnCode: def.hsn,
+            uom: def.uom,
+          },
+        ],
+      },
+    ]);
+  };
+
+  const removeManufacturedItemAdmin = (itemIdx: number) => {
+    if (manufacturedItems.length <= 1) return;
+    setManufacturedItems((prev) => prev.filter((_, i) => i !== itemIdx));
+  };
+
+  const updateManufacturedItemAdmin = (
+    itemIdx: number,
+    field: keyof Omit<ManufacturedItemState, 'id' | 'materials'>,
+    value: string
+  ) => {
+    setManufacturedItems((prev) => {
+      const next = [...prev];
+      next[itemIdx] = { ...next[itemIdx], [field]: value };
+      if (field === 'productId' && value === 'OTHER') {
+        setShowNewProductBox(true);
+      }
+      return next;
+    });
+  };
+
+  const addMaterialToItemAdmin = (itemIdx: number) => {
+    const item = manufacturedItems[itemIdx];
+    const firstV = inventory[0]?.id || '';
+    const prod = products.find((p) => p.id === item?.productId);
+    const def = getDefaultHsnAndUom(inventory[0]?.category, prod?.name);
+
+    setManufacturedItems((prev) => {
+      const next = [...prev];
+      const curItem = { ...next[itemIdx] };
+      curItem.materials = [
+        ...curItem.materials,
+        {
+          id: Math.random().toString(36).substring(2, 9),
+          materialVariantId: firstV,
+          useItemDimensions: true,
+          customLength: curItem.inputLength || '7',
+          customBreadth: curItem.inputBreadth || '3',
+          inputLengthFeet: '',
+          inputWeightKg: '',
+          quantityConsumed: '',
+          rate: '',
+          itemPrice: '',
+          hsnCode: def.hsn,
+          uom: def.uom,
+        },
+      ];
+      next[itemIdx] = curItem;
+      return next;
+    });
+  };
+
+  const removeMaterialFromItemAdmin = (itemIdx: number, matIdx: number) => {
+    setManufacturedItems((prev) => {
+      const next = [...prev];
+      const curItem = { ...next[itemIdx] };
+      if (curItem.materials.length <= 1) return prev;
+      curItem.materials = curItem.materials.filter((_, m) => m !== matIdx);
+      next[itemIdx] = curItem;
+      return next;
+    });
+  };
+
+  const updateItemMaterialAdmin = (
+    itemIdx: number,
+    matIdx: number,
+    field: keyof Omit<ItemMaterialComponent, 'id'>,
+    value: any
+  ) => {
+    setManufacturedItems((prev) => {
+      const next = [...prev];
+      const curItem = { ...next[itemIdx] };
+      const mats = [...curItem.materials];
+      mats[matIdx] = { ...mats[matIdx], [field]: value };
+
+      if (field === 'materialVariantId') {
+        const chosenV = inventory.find((v) => v.id === value);
+        const prod = products.find((p) => p.id === curItem.productId);
+        if (chosenV) {
+          const def = getDefaultHsnAndUom(chosenV.category, prod?.name || chosenV.material_name);
+          mats[matIdx].hsnCode = def.hsn;
+          mats[matIdx].uom = def.uom;
+        }
+      }
+
+      if (field === 'rate') {
+        const rateNum = parseFloat(value);
+        const mat = mats[matIdx];
+        const v = inventory.find((variant) => variant.id === mat.materialVariantId);
+        const prod = products.find((p) => p.id === curItem.productId);
+        const formula: FrameFormulaType = (prod ? prod.frame_formula_type : 'DOOR_2L_PLUS_B') as FrameFormulaType;
+        const calc = calculateMaterialDetailsAdmin(mat, curItem, v, formula);
+        const pcs = Math.max(1, parseInt(curItem.pieceCount || '1', 10) || 1);
+        const billQty = mat.uom.toUpperCase() === 'RMT' || mat.uom.toUpperCase() === 'FT'
+          ? calc.feet
+          : mat.uom.toLowerCase() === 'kg'
+          ? calc.finalWeightKg
+          : parseFloat(mat.quantityConsumed) || pcs;
+
+        if (!isNaN(rateNum) && rateNum > 0 && billQty > 0) {
+          mats[matIdx].itemPrice = (rateNum * billQty).toFixed(2);
+        }
+      }
+
+      curItem.materials = mats;
+      next[itemIdx] = curItem;
+      return next;
+    });
+  };
+
+  const handleAddNewProductAdmin = async () => {
+    if (!newProductName.trim()) {
+      setAdminBillFormError('Please enter a name for the new product');
+      return;
+    }
+    setSavingNewProduct(true);
+    setAdminBillFormError('');
+    try {
+      const res = await fetch('/api/products', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: newProductName.trim(),
+          frame_formula_type: newProductFormula,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.product) {
+        const updatedProducts = [...products.filter((p) => p.id !== data.product.id), data.product];
+        setProducts(updatedProducts);
+        setSelectedProductId(data.product.id);
+        setManufacturedItems((prev) =>
+          prev.map((it) => (it.productId === 'OTHER' ? { ...it, productId: data.product.id } : it))
+        );
+        setShowNewProductBox(false);
+        setNewProductName('');
+      } else {
+        setAdminBillFormError(data.error || 'Failed to add product');
+      }
+    } catch {
+      setAdminBillFormError('Network error while adding product');
+    } finally {
+      setSavingNewProduct(false);
+    }
+  };
+
+  const selectedProduct = products.find((p) => p.id === selectedProductId);
+  const formulaType: FrameFormulaType =
+    selectedProductId === 'OTHER'
+      ? newProductFormula
+      : selectedProduct
+      ? (selectedProduct.frame_formula_type as FrameFormulaType)
+      : 'DOOR_2L_PLUS_B';
+
+  let totalMetalWeightKg = 0;
+  let totalRunningFeet = 0;
+  let estimatedProductionCost = 0;
+  let combinedItemsPrice = 0;
+
+  manufacturedItems.forEach((item) => {
+    const itemPriceVal = parseFloat(item.itemPrice);
+    if (!isNaN(itemPriceVal) && itemPriceVal > 0) {
+      combinedItemsPrice += itemPriceVal;
+    }
+
+    const lineProd = products.find((p) => p.id === item.productId);
+    const lineFormula: FrameFormulaType = (lineProd ? lineProd.frame_formula_type : formulaType) as FrameFormulaType;
+
+    item.materials.forEach((mat) => {
+      const matPriceVal = parseFloat(mat.itemPrice);
+      if (!isNaN(matPriceVal) && matPriceVal > 0 && (!itemPriceVal || itemPriceVal <= 0)) {
+        combinedItemsPrice += matPriceVal;
+      }
+
+      const v = inventory.find((itemV) => itemV.id === mat.materialVariantId);
+      if (!v) return;
+
+      const calc = calculateMaterialDetailsAdmin(mat, item, v, lineFormula);
+      totalRunningFeet += calc.feet;
+      totalMetalWeightKg += calc.finalWeightKg;
+      estimatedProductionCost += calc.lineCost;
+    });
+  });
+
+  const effectiveBaseAmount =
+    combinedItemsPrice > 0 ? combinedItemsPrice : parseFloat(sellingPrice) || 0;
+
+  const numericGstRate = !isNaN(parseFloat(gstRate)) ? parseFloat(gstRate) : 0;
+  const { gstAmountInr, finalTotalInr } = calculateGst(
+    effectiveBaseAmount,
+    numericGstRate
+  );
+
+  const handlePreviewDraftInvoiceAdmin = () => {
+    const draftItems: any[] = [];
+
+    manufacturedItems.forEach((item) => {
+      const lineProd = products.find((p) => p.id === item.productId);
+      const lineFormula: FrameFormulaType = (lineProd ? lineProd.frame_formula_type : 'DOOR_2L_PLUS_B') as FrameFormulaType;
+      const pcs = Math.max(1, parseInt(item.pieceCount || '1', 10) || 1);
+      const itemPriceVal = parseFloat(item.itemPrice) || 0;
+
+      item.materials.forEach((mat, mIdx) => {
+        const v = inventory.find((variant) => variant.id === mat.materialVariantId);
+        const calc = calculateMaterialDetailsAdmin(mat, item, v, lineFormula);
+        const billQty = mat.uom.toUpperCase() === 'RMT' || mat.uom.toUpperCase() === 'FT'
+          ? calc.feet
+          : mat.uom.toLowerCase() === 'kg'
+          ? calc.finalWeightKg
+          : parseFloat(mat.quantityConsumed) || pcs;
+
+        const matPriceVal = parseFloat(mat.itemPrice) || 0;
+        const lineAmt = matPriceVal > 0 
+          ? matPriceVal 
+          : (mIdx === 0 && itemPriceVal > 0 ? itemPriceVal : 0);
+
+        draftItems.push({
+          material_name: v?.material_name || 'ITEM',
+          category: v?.category || 'COIL',
+          calculated_feet: calc.feet,
+          actual_quantity_consumed: calc.actualConsumed,
+          unit: v?.base_unit || 'KG',
+          item_details: {
+            item_detail: lineProd && item.productId !== 'DIRECT' 
+              ? `${lineProd.name} (${v?.material_name || ''})` 
+              : v?.material_name || 'ITEM',
+            hsn_code: mat.hsnCode || '7308',
+            billing_qty: billQty || 1,
+            uom: mat.uom || 'RMT',
+            rate: parseFloat(mat.rate) || (billQty > 0 ? lineAmt / billQty : lineAmt),
+            gst_percent: numericGstRate,
+            gst_amount: lineAmt * (numericGstRate / 100.0),
+            taxable_amount: lineAmt,
+          },
+        });
+      });
+    });
+
+    const draftBill = {
+      bill_number: 'DRAFT-PREVIEW',
+      customer_name: customerName.trim() || 'Party Name',
+      selling_price_inr: effectiveBaseAmount,
+      gst_rate: numericGstRate,
+      gst_amount_inr: gstAmountInr,
+      final_total_inr: finalTotalInr,
+      created_at: new Date().toISOString(),
+      invoice_details: {
+        invoice_type: invoiceType,
+        party_name: customerName.trim() || 'Party Name',
+        party_address: partyAddress.trim() || '-',
+        party_gstin: partyGstin.trim() || '-',
+        party_state: partyState,
+        party_state_code: partyStateCode,
+        transport_mode: transportMode,
+        vehicle_number: vehicleNumber.trim() || '-',
+        place_of_supply: placeOfSupply.trim() || partyAddress.trim() || partyState,
+        narration: narration.trim(),
+      },
+      items: draftItems,
+    };
+    openAndPrintTaxInvoice(draftBill, 'Draft Preview');
+  };
+
+  const handleSubmitAdminBill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminBillFormError('');
+
+    if (!customerName.trim()) {
+      setAdminBillFormError('Customer name is required');
+      return;
+    }
+
+    if (effectiveBaseAmount <= 0) {
+      setAdminBillFormError('Please enter item prices or a base selling price');
+      return;
+    }
+
+    for (let i = 0; i < manufacturedItems.length; i++) {
+      const it = manufacturedItems[i];
+      for (let j = 0; j < it.materials.length; j++) {
+        if (!it.materials[j].materialVariantId) {
+          setAdminBillFormError(`Please select a material for Item #${i + 1}, Material #${j + 1}`);
+          return;
+        }
+      }
+    }
+
+    const firstValidProd = manufacturedItems.find(
+      (it) => it.productId && it.productId !== 'DIRECT' && it.productId !== 'OTHER'
+    );
+    const resolvedPrimaryProductId = firstValidProd?.productId || products[0]?.id;
+
+    setSubmittingAdminBill(true);
+    try {
+      const flatItems: any[] = [];
+
+      manufacturedItems.forEach((item) => {
+        const lineProd = products.find((p) => p.id === item.productId);
+        const pcs = Math.max(1, parseInt(item.pieceCount || '1', 10) || 1);
+        const itemPriceVal = parseFloat(item.itemPrice) || 0;
+
+        item.materials.forEach((mat, mIdx) => {
+          const v = inventory.find((variant) => variant.id === mat.materialVariantId);
+          const isDim = v?.category === 'COIL' || v?.category === 'PIPE' || v?.base_unit === 'FEET';
+          const l = mat.useItemDimensions ? (parseFloat(item.inputLength) || undefined) : (parseFloat(mat.customLength) || undefined);
+          const b = mat.useItemDimensions ? (parseFloat(item.inputBreadth) || undefined) : (parseFloat(mat.customBreadth) || undefined);
+          const matPriceVal = parseFloat(mat.itemPrice);
+          const linePrice = !isNaN(matPriceVal) && matPriceVal > 0 
+            ? matPriceVal 
+            : (mIdx === 0 && itemPriceVal > 0 ? itemPriceVal : undefined);
+
+          flatItems.push({
+            product_id:
+              item.productId && item.productId !== 'DIRECT' && item.productId !== 'OTHER'
+                ? item.productId
+                : resolvedPrimaryProductId,
+            material_variant_id: mat.materialVariantId,
+            item_detail:
+              lineProd && item.productId !== 'DIRECT'
+                ? `${lineProd.name} (${v?.material_name || ''})`
+                : v?.material_name || 'STEEL ITEM',
+            hsn_code: mat.hsnCode || '7308',
+            uom: mat.uom || (isDim ? 'RMT' : v?.base_unit === 'GRAM' ? 'kg' : v?.base_unit || 'PCS'),
+            rate: mat.rate ? parseFloat(mat.rate) : undefined,
+            piece_count: pcs,
+            input_length: l,
+            input_breadth: b,
+            input_weight_kg: mat.inputWeightKg ? parseFloat(mat.inputWeightKg) : undefined,
+            quantity_consumed: mat.quantityConsumed ? parseFloat(mat.quantityConsumed) : undefined,
+            item_price_inr: linePrice,
+            gst_percent: numericGstRate,
+          });
+        });
+      });
+
+      const payload = {
+        product_id: resolvedPrimaryProductId,
+        custom_product_name: newProductName.trim() || undefined,
+        custom_formula_type: newProductFormula || undefined,
+        customer_name: customerName.trim(),
+        selling_price_inr: effectiveBaseAmount,
+        gst_rate: numericGstRate,
+        invoice_details: {
+          invoice_type: invoiceType,
+          party_name: customerName.trim(),
+          party_address: partyAddress.trim(),
+          party_gstin: partyGstin.trim(),
+          party_state: partyState,
+          party_state_code: partyStateCode,
+          transport_mode: transportMode,
+          vehicle_number: vehicleNumber.trim(),
+          place_of_supply: placeOfSupply.trim() || partyAddress.trim() || partyState,
+          narration: narration.trim(),
+        },
+        items: flatItems,
+      };
+
+      const res = await fetch('/api/bills', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        setAdminBillFormError(data.error || 'Failed to submit bill');
+        return;
+      }
+
+      setCustomerName('');
+      setPartyAddress('');
+      setPartyGstin('');
+      setVehicleNumber('');
+      setPlaceOfSupply('');
+      setNarration('');
+      setSellingPrice('');
+      setNewProductName('');
+      setShowNewProductBox(false);
+      setManufacturedItems([createDefaultItemAdmin(products[0]?.id || '', inventory[0]?.id || '')]);
+      await loadAllData();
+      setActiveTab('queue');
+    } catch (err: any) {
+      setAdminBillFormError(err.message || 'Network error occurred');
+    } finally {
+      setSubmittingAdminBill(false);
+    }
+  };
 
   useEffect(() => {
     checkAuth();
@@ -361,7 +946,19 @@ export default function AdminPortalPage() {
 
       if (prodRes.ok) {
         const prodData = await prodRes.json();
-        setProducts(prodData.products || []);
+        const prods = prodData.products || [];
+        setProducts(prods);
+        setManufacturedItems((prev) => {
+          if (prev.length === 1 && !prev[0].productId && prods.length > 0) {
+            return [
+              {
+                ...prev[0],
+                productId: prods[0].id,
+              },
+            ];
+          }
+          return prev;
+        });
       }
 
       if (workersRes.ok) {
@@ -713,6 +1310,58 @@ export default function AdminPortalPage() {
     }
   };
 
+  const handleDeleteMaterialVariant = async (v: InventoryItem) => {
+    const targetId = v.id || v.material_variant_id;
+    if (!targetId) return;
+
+    const confirmed = window.confirm(
+      `Are you sure you want to remove "${v.material_name}" from inventory? This item will be removed from your catalog and stock lists.`
+    );
+    if (!confirmed) return;
+
+    setDeletingVariantId(targetId);
+    try {
+      const res = await fetch(`/api/inventory?id=${encodeURIComponent(targetId)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (res.ok) {
+        await loadAllData();
+      } else {
+        alert(data.error || 'Failed to remove material item');
+      }
+    } catch {
+      alert('Network error while removing material item');
+    } finally {
+      setDeletingVariantId(null);
+    }
+  };
+
+  const handleDeleteProduct = async (p: ProductMaster) => {
+    if (!p.id) return;
+    const confirmed = window.confirm(
+      `Are you sure you want to remove "${p.name}" from the product catalog? It will no longer appear in the bill generation dropdown.`
+    );
+    if (!confirmed) return;
+
+    setDeletingProductId(p.id);
+    try {
+      const res = await fetch(`/api/products?id=${encodeURIComponent(p.id)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (res.ok) {
+        await loadAllData();
+      } else {
+        alert(data.error || 'Failed to remove product');
+      }
+    } catch {
+      alert('Network error while removing product');
+    } finally {
+      setDeletingProductId(null);
+    }
+  };
+
   // Filtered bills
   const filteredAllBills = allBills.filter((bill) => {
     const matchesStatus = billStatusFilter === 'ALL' || bill.status === billStatusFilter;
@@ -759,6 +1408,21 @@ export default function AdminPortalPage() {
           </div>
 
           <nav className="space-y-1.5">
+            <button
+              onClick={() => setActiveTab('generate')}
+              className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
+                activeTab === 'generate'
+                  ? 'bg-[#006EC4] text-white font-semibold shadow-sm'
+                  : 'bg-[#EEF5FC] dark:bg-sky-950/60 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/25 hover:bg-[#D6E8F8] font-semibold'
+              }`}
+            >
+              {activeTab === 'generate' && (
+                <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-white" />
+              )}
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>+ Generate Bill</span>
+            </button>
+
             <button
               onClick={() => setActiveTab('queue')}
               className={`w-full relative flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs transition-all ${
@@ -944,6 +1608,9 @@ export default function AdminPortalPage() {
           </div>
 
           <div className="hidden sm:flex lg:hidden max-w-7xl mx-auto px-4 sm:px-6 gap-1.5 overflow-x-auto pb-2 scrollbar-none">
+            <button onClick={() => setActiveTab('generate')} className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${activeTab === 'generate' ? 'bg-[#006EC4] text-white' : 'bg-[#EEF5FC] dark:bg-sky-950/60 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/25'}`}>
+              + Generate Bill
+            </button>
             <button onClick={() => setActiveTab('queue')} className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${activeTab === 'queue' ? 'bg-[#006EC4] text-white' : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'}`}>
               Approval Queue ({pendingBills.length})
             </button>
@@ -1240,15 +1907,26 @@ export default function AdminPortalPage() {
                           </span>
                           <h4 className="font-bold text-sm text-slate-900 dark:text-white mt-2">{item.material_name}</h4>
                         </div>
-                        {isLow ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
-                            Low Stock
-                          </span>
-                        ) : (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                            In Stock
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {isLow ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800">
+                              Low Stock
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
+                              In Stock
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteMaterialVariant(item)}
+                            disabled={deletingVariantId === (item.id || item.material_variant_id)}
+                            className="p-1 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition disabled:opacity-50"
+                            title={`Remove "${item.material_name}" from inventory`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
 
                       <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-4 gap-2 text-xs">
@@ -1492,36 +2170,36 @@ export default function AdminPortalPage() {
         {/* TAB 3: BILLS HISTORY — Figma PNG 8 Table Card */}
         {activeTab === 'history' && (
           <div className="bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-ims-card space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-1">
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <FileText className="w-5 h-5 text-[#006EC4]" />
                   Official ERP Production Bills
                 </h2>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-400 mt-0.5">
                   Approved commercial bills with full material breakdown, GST invoices, and production costing.
                 </p>
               </div>
 
-              {/* Filters */}
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="relative">
+              {/* Search & Status Filter */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <div className="relative flex-1 sm:w-64">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={billSearch}
                     onChange={(e) => setBillSearch(e.target.value)}
                     placeholder="Search bill, client, worker..."
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] pl-9 pr-3.5 py-2 text-xs text-slate-900 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-[#006EC4]"
+                    className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] pl-9 pr-3.5 py-2 text-xs text-slate-900 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-[#006EC4] transition shadow-xs"
                   />
                 </div>
 
-                <div className="flex items-center gap-1.5 bg-[#F4F6F9] dark:bg-slate-900 p-1 rounded-[10px] border border-slate-200/80 dark:border-slate-800 text-xs">
+                <div className="inline-flex items-center gap-1 bg-[#F4F6F9] dark:bg-slate-900 p-1 rounded-[10px] border border-slate-200/80 dark:border-slate-800 text-xs shrink-0 self-start sm:self-auto">
                   <button
                     onClick={() => setBillStatusFilter('ALL')}
-                    className={`px-3 py-1 rounded-lg font-medium transition ${
+                    className={`px-3 py-1.5 rounded-lg font-medium transition ${
                       billStatusFilter === 'ALL'
-                        ? 'bg-[#006EC4] text-white shadow-sm'
+                        ? 'bg-[#006EC4] text-white shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
@@ -1529,9 +2207,9 @@ export default function AdminPortalPage() {
                   </button>
                   <button
                     onClick={() => setBillStatusFilter('APPROVED')}
-                    className={`px-3 py-1 rounded-lg font-medium transition ${
+                    className={`px-3 py-1.5 rounded-lg font-medium transition ${
                       billStatusFilter === 'APPROVED'
-                        ? 'bg-[#006EC4] text-white shadow-sm'
+                        ? 'bg-[#006EC4] text-white shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
@@ -1539,9 +2217,9 @@ export default function AdminPortalPage() {
                   </button>
                   <button
                     onClick={() => setBillStatusFilter('REJECTED')}
-                    className={`px-3 py-1 rounded-lg font-medium transition ${
+                    className={`px-3 py-1.5 rounded-lg font-medium transition ${
                       billStatusFilter === 'REJECTED'
-                        ? 'bg-[#006EC4] text-white shadow-sm'
+                        ? 'bg-[#006EC4] text-white shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
@@ -1658,6 +2336,559 @@ export default function AdminPortalPage() {
         )}
 
 
+        {/* TAB GENERATE BILL: Manufacturing Production Order Form */}
+        {activeTab === 'generate' && (
+          <form onSubmit={handleSubmitAdminBill} className="max-w-4xl mx-auto space-y-6">
+            <div className="bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-ims-card">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-5 border-b border-slate-100 dark:border-slate-800">
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <Calculator className="w-4 h-4 text-[#006EC4]" />
+                    New Manufacturing Production Order
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Dimensional input ($L \times B$) automatically calculates running feet and metal weight.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('history')}
+                    className="text-xs px-3.5 py-1.5 rounded-[10px] bg-white dark:bg-slate-800 hover:bg-slate-50 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-medium transition"
+                  >
+                    ← Back to Production Bills
+                  </button>
+                </div>
+              </div>
+
+              {adminBillFormError && (
+                <div className="mb-4 p-3 bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-500/50 rounded-xl text-xs text-red-600 dark:text-red-200 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+                  <span>{adminBillFormError}</span>
+                </div>
+              )}
+
+              {/* Step 1: Party Details & Transport Info */}
+              <div className="mb-6 p-4 sm:p-5 rounded-2xl bg-[#F8FAFC] dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 space-y-3.5">
+                <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 pb-2.5">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#006EC4] dark:text-sky-400">
+                    1. Party Details &amp; Transport Info (Tax Invoice Header)
+                  </span>
+                  <span className="text-[11px] text-slate-400 font-mono">Vishawkarma Steel Udyog Format</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Party / Customer Name <span className="text-red-500">*</span></label>
+                    <input type="text" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="e.g. Dashmesh Door Store" className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-[#006EC4]" required />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Party Address (City / Pin / Ph.)</label>
+                    <input type="text" value={partyAddress} onChange={(e) => setPartyAddress(e.target.value)} placeholder="e.g. Shop No 01, Raisinghnagar Road, Sri Vijay Nagar (335704)" className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-[#006EC4]" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Party GSTIN / UIN</label>
+                    <input type="text" value={partyGstin} onChange={(e) => setPartyGstin(e.target.value.toUpperCase())} placeholder="e.g. 08AAUFD0041L1Z9" className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs font-mono" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Party State &amp; Code</label>
+                    <select
+                      value={`${partyState}|${partyStateCode}`}
+                      onChange={(e) => {
+                        const [st, code] = e.target.value.split('|');
+                        setPartyState(st);
+                        setPartyStateCode(code);
+                      }}
+                      className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs"
+                    >
+                      {INDIAN_STATES.map((st) => (
+                        <option key={st.code} value={`${st.name}|${st.code}`}>
+                          {st.name} (StateCode: {st.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Transport &amp; Bill Type</label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <select value={transportMode} onChange={(e) => setTransportMode(e.target.value)} className="w-full px-2 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs">
+                        <option value="Intra">Intra</option>
+                        <option value="By Road">By Road</option>
+                        <option value="Self">Self</option>
+                      </select>
+                      <select value={invoiceType} onChange={(e) => setInvoiceType(e.target.value)} className="w-full px-2 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs">
+                        <option value="Credit">Credit</option>
+                        <option value="Cash">Cash</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Vehicle Number</label>
+                    <input type="text" value={vehicleNumber} onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())} placeholder="e.g. HR57B4842" className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs font-mono" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Place of Supply</label>
+                    <input type="text" value={placeOfSupply} onChange={(e) => setPlaceOfSupply(e.target.value)} placeholder="e.g. Sri Vijay Nagar (Rj)" className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Narration / Remarks (Optional)</label>
+                    <input type="text" value={narration} onChange={(e) => setNarration(e.target.value)} placeholder="Optional invoice narration..." className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs" />
+                  </div>
+                </div>
+              </div>
+
+              {showNewProductBox && (
+                <div className="mb-5 p-4 rounded-2xl bg-[#EEF5FC] dark:bg-sky-950/30 border border-[#006EC4]/40 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-[#006EC4] dark:text-sky-300 uppercase tracking-wider">
+                      Add New Product to Catalog
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowNewProductBox(false)}
+                      className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                    >
+                      ✕ Close
+                    </button>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+                    <div className="flex-1">
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">New Product / Item Name <span className="text-red-500">*</span></label>
+                      <input
+                        type="text"
+                        value={newProductName}
+                        onChange={(e) => setNewProductName(e.target.value)}
+                        placeholder="Enter any product or item name (e.g. Copper Door, Paint, Grill, Lock, etc.)"
+                        className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-[#006EC4]"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingNewProduct}
+                      onClick={handleAddNewProductAdmin}
+                      className="sm:w-auto py-2.5 px-5 bg-[#006EC4] hover:bg-[#005A9E] disabled:opacity-50 text-white text-xs font-medium rounded-[10px] transition shadow-sm flex items-center justify-center gap-1.5"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      {savingNewProduct ? 'Saving...' : 'Save & Select Product'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Step 2: Manufactured Items & Component Materials Used (Multi-Material BOM) */}
+              <div className="space-y-4 mb-5">
+                <div className="flex items-start sm:items-center justify-between gap-3">
+                  <div>
+                    <label className="text-xs font-bold uppercase text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <Layers className="w-4 h-4 text-[#006EC4]" />
+                      2. Items Built, Dimensions &amp; Materials Used (BOM)
+                    </label>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Each item built (e.g. Door, Window) can use multiple materials (Coil, Pipe, Hinges, Paint) with automated quantity &amp; weight calculation.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={addManufacturedItemAdmin}
+                    className="shrink-0 text-xs px-3.5 py-2 rounded-[10px] bg-[#006EC4] hover:bg-[#005A9E] text-white font-medium flex items-center gap-1.5 transition shadow-sm"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Add Another Item Built</span>
+                  </button>
+                </div>
+
+                {manufacturedItems.map((item, itemIdx) => {
+                  const lineProd = products.find((p) => p.id === item.productId);
+                  const isDirectItem = item.productId === 'DIRECT';
+                  const formula: FrameFormulaType = (lineProd ? lineProd.frame_formula_type : formulaType) as FrameFormulaType;
+                  const pcs = Math.max(1, parseInt(item.pieceCount || '1', 10) || 1);
+                  const itemLength = parseFloat(item.inputLength) || 0;
+                  const itemBreadth = parseFloat(item.inputBreadth) || 0;
+                  const itemPerimeterFeet = calculateRunningFeet(formula, itemLength, itemBreadth, 1);
+
+                  // Calculate item-level aggregates
+                  let itemTotalMetalKg = 0;
+                  let itemEstCost = 0;
+                  item.materials.forEach((mat) => {
+                    const v = inventory.find((variant) => variant.id === mat.materialVariantId);
+                    const calc = calculateMaterialDetailsAdmin(mat, item, v, formula);
+                    itemTotalMetalKg += calc.finalWeightKg;
+                    itemEstCost += calc.lineCost;
+                  });
+
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-4 sm:p-5 bg-[#F8FAFC] dark:bg-slate-900/70 rounded-2xl border border-slate-200/80 dark:border-slate-800 space-y-4 shadow-sm"
+                    >
+                      {/* Item Header */}
+                      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80 dark:border-slate-800">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-bold uppercase tracking-wider text-[#006EC4] dark:text-sky-400 font-mono">
+                            Item #{itemIdx + 1} — {lineProd ? lineProd.name : isDirectItem ? 'Direct Item' : 'Manufactured Product'}
+                          </span>
+                          {!isDirectItem && itemPerimeterFeet > 0 && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700 font-mono">
+                              Perimeter: {itemPerimeterFeet.toFixed(2)} ft / unit
+                            </span>
+                          )}
+                        </div>
+                        {manufacturedItems.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removeManufacturedItemAdmin(itemIdx)}
+                            className="text-slate-500 hover:text-red-600 text-xs flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 transition"
+                            title="Remove Entire Item"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Item</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Parent Item Built Configuration */}
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-white dark:bg-slate-950 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            Item Built / Product <span className="text-red-500">*</span>
+                          </label>
+                          <select
+                            value={item.productId}
+                            onChange={(e) => updateManufacturedItemAdmin(itemIdx, 'productId', e.target.value)}
+                            className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-medium focus:outline-none focus:border-[#006EC4]"
+                          >
+                            {products.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                            <option value="DIRECT">Direct Item (Hardware / Paint / Other)</option>
+                            <option value="OTHER">Other / + Add New Product...</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            Units / Pcs Built
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={item.pieceCount}
+                            onChange={(e) => updateManufacturedItemAdmin(itemIdx, 'pieceCount', e.target.value)}
+                            placeholder="1"
+                            className="w-full px-3 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                          />
+                        </div>
+
+                        {!isDirectItem ? (
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                              Dimensions (L × B ft)
+                            </label>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={item.inputLength}
+                                onChange={(e) => updateManufacturedItemAdmin(itemIdx, 'inputLength', e.target.value)}
+                                placeholder="L (ft)"
+                                className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                                title="Length in feet"
+                              />
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={item.inputBreadth}
+                                onChange={(e) => updateManufacturedItemAdmin(itemIdx, 'inputBreadth', e.target.value)}
+                                placeholder="B (ft)"
+                                className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                                title="Breadth in feet"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center text-xs text-slate-400 pt-5">
+                            Direct material consumption
+                          </div>
+                        )}
+
+                        <div>
+                          <label className="block text-xs font-semibold text-[#006EC4] dark:text-sky-400 mb-1">
+                            Item Selling Price (₹)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={item.itemPrice}
+                            onChange={(e) => updateManufacturedItemAdmin(itemIdx, 'itemPrice', e.target.value)}
+                            placeholder="e.g. 4500"
+                            className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-[#006EC4] rounded-lg text-[#006EC4] dark:text-sky-300 text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-[#006EC4]"
+                            title="Finished item price"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Component Materials Used (BOM Breakdown) */}
+                      <div className="space-y-3 pt-1">
+                        <div className="flex items-center justify-between flex-wrap gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                            <span>Materials &amp; Hardware Used for this {lineProd?.name || 'Item'}:</span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-sky-100 dark:bg-sky-950 text-[#006EC4] dark:text-sky-300">
+                              {item.materials.length} Material{item.materials.length > 1 ? 's' : ''} Attached
+                            </span>
+                          </span>
+                        </div>
+
+                        {item.materials.map((mat, matIdx) => {
+                          const chosenV = inventory.find((v) => v.id === mat.materialVariantId);
+                          const calc = calculateMaterialDetailsAdmin(mat, item, chosenV, formula);
+                          const isDim = calc.isDimensional;
+
+                          return (
+                            <div
+                              key={mat.id}
+                              className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-slate-200/80 dark:border-slate-800 space-y-2.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2">
+                                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 font-mono">
+                                  Material #{matIdx + 1}: {chosenV ? chosenV.material_name : 'Choose Component'}
+                                </span>
+                                {item.materials.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => removeMaterialFromItemAdmin(itemIdx, matIdx)}
+                                    className="text-slate-400 hover:text-red-500 text-xs p-1 rounded transition"
+                                    title="Remove this material"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                                    Raw Material / Component <span className="text-red-500">*</span>
+                                  </label>
+                                  <select
+                                    value={mat.materialVariantId}
+                                    onChange={(e) => updateItemMaterialAdmin(itemIdx, matIdx, 'materialVariantId', e.target.value)}
+                                    className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-[#006EC4]"
+                                    required
+                                  >
+                                    <option value="">Select Material...</option>
+                                    {inventory.map((v) => (
+                                      <option key={v.id} value={v.id}>
+                                        [{v.category}] {v.material_name} (Stock: {v.base_unit === 'GRAM' ? `${(v.current_stock / 1000).toFixed(1)} kg` : `${v.current_stock} ${v.base_unit}`})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                {isDim ? (
+                                  <>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 font-mono">
+                                        Length Used (ft) {calc.autoFeet > 0 ? `(Auto: ${calc.autoFeet.toFixed(2)})` : ''}
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        value={mat.inputLengthFeet}
+                                        onChange={(e) => updateItemMaterialAdmin(itemIdx, matIdx, 'inputLengthFeet', e.target.value)}
+                                        placeholder={calc.autoFeet > 0 ? `${calc.autoFeet.toFixed(2)} ft (auto)` : 'Length in ft'}
+                                        className="w-full px-2.5 py-2 bg-[#EEF5FC]/70 dark:bg-slate-900 border border-[#006EC4]/40 rounded-lg text-[#006EC4] dark:text-sky-300 text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-[#006EC4]"
+                                        title="Length used in feet (write manually or leave blank for auto)"
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 font-mono">
+                                        Weight (kg) {calc.autoWeightKg > 0 ? `(Auto: ${calc.autoWeightKg.toFixed(2)})` : ''}
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        value={mat.inputWeightKg}
+                                        onChange={(e) => updateItemMaterialAdmin(itemIdx, matIdx, 'inputWeightKg', e.target.value)}
+                                        placeholder={calc.autoWeightKg > 0 ? `${calc.autoWeightKg.toFixed(2)} kg (auto)` : 'Weight in kg'}
+                                        className="w-full px-2.5 py-2 bg-[#FFF4E5]/60 dark:bg-slate-900 border border-amber-400/50 rounded-lg text-amber-700 dark:text-amber-300 text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                        title="Scale weight in kg (write manually or leave blank for auto)"
+                                      />
+                                    </div>
+                                  </>
+                                ) : chosenV ? (
+                                  <>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 font-mono truncate">
+                                        Quantity / Weight ({chosenV.base_unit})
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        value={mat.quantityConsumed}
+                                        onChange={(e) => updateItemMaterialAdmin(itemIdx, matIdx, 'quantityConsumed', e.target.value)}
+                                        placeholder={chosenV.base_unit === 'PIECE' ? 'e.g. 3' : chosenV.base_unit === 'LITRE' ? 'e.g. 0.5' : 'e.g. 5'}
+                                        className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                                        required
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 truncate">
+                                        HSN &amp; UOM
+                                      </label>
+                                      <div className="grid grid-cols-2 gap-1">
+                                        <input
+                                          type="text"
+                                          value={mat.hsnCode}
+                                          onChange={(e) => updateItemMaterialAdmin(itemIdx, matIdx, 'hsnCode', e.target.value)}
+                                          placeholder="7308"
+                                          className="w-full px-2 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                                        />
+                                        <select
+                                          value={mat.uom}
+                                          onChange={(e) => updateItemMaterialAdmin(itemIdx, matIdx, 'uom', e.target.value)}
+                                          className="w-full px-1.5 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                                        >
+                                          <option value="PCS">PCS</option>
+                                          <option value="LTR">LTR</option>
+                                          <option value="kg">kg</option>
+                                          <option value="RMT">RMT</option>
+                                        </select>
+                                      </div>
+                                    </div>
+                                  </>
+                                ) : null}
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        {/* Button to add another material to this item */}
+                        <button
+                          type="button"
+                          onClick={() => addMaterialToItemAdmin(itemIdx)}
+                          className="w-full py-2.5 px-3 rounded-xl border border-dashed border-[#006EC4]/40 hover:border-[#006EC4] bg-[#EEF5FC]/60 hover:bg-[#EEF5FC] dark:bg-sky-950/20 dark:hover:bg-sky-950/40 text-[#006EC4] dark:text-sky-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>+ Add Another Material to this {lineProd?.name || 'Item'} (e.g. Pipe, Hinges, Paint)</span>
+                        </button>
+
+                        {/* Item mini-summary footer */}
+                        <div className="flex items-center justify-between pt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                          <span>Item Metal Weight: <strong className="text-amber-600 dark:text-amber-400">{itemTotalMetalKg.toFixed(2)} kg</strong></span>
+                          <span>Est. BOM Cost: <strong className="text-slate-700 dark:text-slate-300">₹{itemEstCost.toFixed(2)}</strong></span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Step 3: Commercials */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    4. Combined Items Price / Base (₹)
+                  </label>
+                  {combinedItemsPrice > 0 ? (
+                    <div className="w-full px-3.5 py-2.5 bg-[#EEF5FC] dark:bg-sky-950/50 border border-[#006EC4]/30 rounded-[10px] text-[#006EC4] dark:text-sky-300 text-sm font-mono font-bold flex items-center justify-between">
+                      <span>₹{combinedItemsPrice.toFixed(2)}</span>
+                      <span className="text-[10px] text-slate-500 font-normal">Auto-summed from {manufacturedItems.length} item(s)</span>
+                    </div>
+                  ) : (
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={sellingPrice}
+                      onChange={(e) => setSellingPrice(e.target.value)}
+                      placeholder="Enter item prices above or total here"
+                      className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:border-[#006EC4] font-mono"
+                      required={combinedItemsPrice <= 0}
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    5. GST (Optional — 0% Default)
+                  </label>
+                  <select
+                    value={gstRate}
+                    onChange={(e) => setGstRate(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:border-[#006EC4] font-mono"
+                  >
+                    <option value="0">0% (No GST — Default)</option>
+                    <option value="5">5% GST</option>
+                    <option value="12">12% GST</option>
+                    <option value="18">18% (Standard GST)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#006EC4] dark:text-sky-400 mb-1.5">
+                    6. Final Combined Total (₹)
+                  </label>
+                  <div className="w-full px-3.5 py-2.5 bg-[#E6F9F0] dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-700 rounded-[10px] text-emerald-700 dark:text-emerald-300 text-sm font-mono font-bold flex items-center justify-between">
+                    <span>₹{finalTotalInr.toFixed(2)}</span>
+                    <span className="text-[10px] text-slate-500 font-normal">Incl. ₹{gstAmountInr.toFixed(2)} GST</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Step 4: Summary Card */}
+              <div className="mt-5 p-4 bg-[#EEF5FC] dark:bg-slate-900 rounded-2xl border border-[#006EC4]/25 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono">
+                <div>
+                  <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Auto Length Used:</p>
+                  <p className="text-sm sm:text-base font-bold text-[#006EC4] dark:text-sky-300">{totalRunningFeet.toFixed(2)} ft</p>
+                </div>
+                <div>
+                  <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Total Metal Weight:</p>
+                  <p className="text-sm sm:text-base font-bold text-amber-600 dark:text-amber-300">{totalMetalWeightKg.toFixed(2)} kg</p>
+                </div>
+                <div>
+                  <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">GST Amount ({gstRate}%):</p>
+                  <p className="text-sm sm:text-base font-bold text-slate-700 dark:text-slate-200">₹{gstAmountInr.toFixed(2)}</p>
+                </div>
+                <div className="sm:text-right">
+                  <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Final Total Amount:</p>
+                  <p className="text-lg sm:text-xl font-bold text-emerald-600 dark:text-emerald-400">₹{finalTotalInr.toFixed(2)}</p>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-col-reverse sm:flex-row gap-2.5 sm:gap-3 pt-5">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('history')}
+                  className="w-full sm:w-auto px-5 py-3 min-h-[46px] bg-white dark:bg-slate-800 hover:bg-slate-50 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-sm font-medium rounded-[10px] transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePreviewDraftInvoiceAdmin}
+                  className="w-full sm:flex-1 py-3 min-h-[46px] bg-[#EEF5FC] dark:bg-slate-900 hover:bg-[#D6E8F8] border border-[#006EC4]/30 text-[#006EC4] dark:text-sky-300 text-sm font-semibold rounded-[10px] transition-colors flex items-center justify-center gap-2"
+                >
+                  <FileText className="w-4 h-4" />
+                  Preview Draft Tax Invoice
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingAdminBill}
+                  className="w-full sm:flex-1 py-3 min-h-[46px] bg-[#006EC4] hover:bg-[#005A9E] disabled:opacity-50 text-white text-sm font-semibold rounded-[10px] transition-colors shadow-sm flex items-center justify-center gap-2"
+                >
+                  {submittingAdminBill ? 'Generating Bill...' : 'Generate Bill'}
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
+
         {/* TAB 4B: WORKER MANAGEMENT */}
         {activeTab === 'workers' && (
           <div className="space-y-6">
@@ -1740,74 +2971,131 @@ export default function AdminPortalPage() {
         {/* TAB 5: BOM & MASTERS */}
         {activeTab === 'masters' && (
           <div className="space-y-6">
-            <div className="p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card">
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <Layers className="w-5 h-5 text-[#006EC4]" />
-                BOM Conversion Rules &amp; Product Catalog
-              </h2>
-              <p className="text-xs text-slate-400">
-                Configured frame perimeter formulas and metal weight conversions enforced across client and server.
-              </p>
-            </div>
-
             {/* Add New Product Master Form */}
             <form onSubmit={handleCreateMasterProduct} className="p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 space-y-3.5 shadow-ims-card">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Plus className="w-4 h-4 text-[#006EC4]" />
-                Add New Product to Catalog
+                Add New Product / Item Built to Catalog
               </h3>
-              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
-                <div className="flex-1">
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Product / Item Name <span className="text-red-500">*</span></label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div className="sm:col-span-1">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Product / Item Name <span className="text-red-500">*</span>
+                  </label>
                   <input
                     type="text"
                     required
                     value={newMasterProductName}
                     onChange={(e) => setNewMasterProductName(e.target.value)}
-                    placeholder="Enter any product name (e.g. Copper Door, Iron Window, Grill, Paint, etc.)"
+                    placeholder="e.g. Copper Door, Iron Window, Grill, etc."
                     className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-[10px] px-3.5 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#006EC4]"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Calculation Rule / Formula
+                  </label>
+                  <select
+                    value={newMasterFormula}
+                    onChange={(e) => setNewMasterFormula(e.target.value)}
+                    className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-[10px] px-3.5 py-2.5 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-[#006EC4]"
+                  >
+                    <option value="DOOR_2L_PLUS_B">Door Rule: (2L + B)</option>
+                    <option value="WINDOW_2_L_PLUS_B">Window Rule: 2(L + B)</option>
+                    <option value="CUSTOM">Custom Calculation Formula</option>
+                  </select>
                 </div>
                 <button
                   type="submit"
                   disabled={creatingMasterProduct}
-                  className="sm:w-auto py-2.5 px-5 rounded-[10px] bg-[#006EC4] hover:bg-[#005A9E] disabled:opacity-50 text-white font-medium text-xs shadow-sm transition"
+                  className="py-2.5 px-5 rounded-[10px] bg-[#006EC4] hover:bg-[#005A9E] disabled:opacity-50 text-white font-medium text-xs shadow-sm transition"
                 >
-                  {creatingMasterProduct ? 'Adding...' : '+ Add Product to Catalog'}
+                  {creatingMasterProduct ? 'Adding...' : '+ Add to Catalog'}
                 </button>
               </div>
             </form>
 
-            {/* Products Table */}
+            {/* Active Products List (Shows all items appearing in Bill Generation dropdown) */}
             <div className="space-y-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Active Products &amp; Formulas</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {products.map((p, pIdx) => (
-                  <div key={p.id ? `${p.id}-${pIdx}` : `product-${pIdx}`} className="p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <h4 className="font-bold text-slate-900 dark:text-white text-base">{p.name}</h4>
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#EEF5FC] dark:bg-sky-950/60 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/25 font-mono">
-                          {p.frame_formula_type}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-2">
-                        {p.frame_formula_type === 'DOOR_2L_PLUS_B'
-                          ? 'Perimeter Formula: Feet = (2 × L) + B'
-                          : p.frame_formula_type === 'WINDOW_2_L_PLUS_B'
-                          ? 'Perimeter Formula: Feet = 2 × (L + B)'
-                          : 'Custom calculation formula'}
-                      </p>
-                    </div>
-                    <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-                      <span>Status: <strong className="text-emerald-600 dark:text-emerald-400">Active Master</strong></span>
-                      <span className="font-mono">{p.id.slice(0, 8)}...</span>
-                    </div>
-                  </div>
-                ))}
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Product Catalog &amp; Bill Generation Dropdown Items
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    These items appear in the &quot;Item Built&quot; dropdown when generating bills. You can add new items or remove items you no longer build.
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#EEF5FC] dark:bg-sky-950/60 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/25 font-mono">
+                  {products.length} Products
+                </span>
+              </div>
+
+              <div className="overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-[#152036] shadow-ims-card ims-scrollbar">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-[#F4F6F9] dark:bg-slate-950/80 text-slate-600 dark:text-slate-400 font-semibold text-xs border-b border-slate-200/80 dark:border-slate-800">
+                    <tr>
+                      <th className="px-4 py-3.5">Product / Item Name</th>
+                      <th className="px-4 py-3.5">Calculation Rule</th>
+                      <th className="px-4 py-3.5">Formula Description</th>
+                      <th className="px-4 py-3.5">Dropdown Status</th>
+                      <th className="px-4 py-3.5 text-center">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-mono">
+                    {products.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-slate-400 font-sans">
+                          No products in catalog. Add your first product above.
+                        </td>
+                      </tr>
+                    ) : (
+                      products.map((p, pIdx) => {
+                        const formulaLabel =
+                          p.frame_formula_type === 'DOOR_2L_PLUS_B'
+                            ? '(2 × L) + B'
+                            : p.frame_formula_type === 'WINDOW_2_L_PLUS_B'
+                            ? '2 × (L + B)'
+                            : 'Custom';
+
+                        return (
+                          <tr key={p.id || `prod-${pIdx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition">
+                            <td className="px-4 py-3 font-sans font-bold text-slate-900 dark:text-white">
+                              {p.name}
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EEF5FC] dark:bg-sky-950/60 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/25">
+                                {p.frame_formula_type}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-slate-500 dark:text-slate-400 font-sans text-[11px]">
+                              {formulaLabel}
+                            </td>
+                            <td className="px-4 py-3 font-sans">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                In Dropdown
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 text-center">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteProduct(p)}
+                                disabled={deletingProductId === p.id}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition disabled:opacity-50"
+                                title={`Remove "${p.name}" from catalog and dropdown`}
+                              >
+                                <Trash2 className="w-4 h-4 text-slate-400 hover:text-red-500" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
-
 
             {/* Configured Material Variants */}
             <div className="space-y-3">
@@ -1820,6 +3108,7 @@ export default function AdminPortalPage() {
                       <th className="px-4 py-3.5">Variant Name</th>
                       <th className="px-4 py-3.5">Base Unit</th>
                       <th className="px-4 py-3.5 text-right">BOM Weight / Foot (g/ft)</th>
+                      <th className="px-4 py-3.5 text-center">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-mono">
@@ -1869,6 +3158,17 @@ export default function AdminPortalPage() {
                                 {savingBomId === vid ? 'Saving...' : 'Save'}
                               </button>
                             </div>
+                          </td>
+                          <td className="px-4 py-2.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteMaterialVariant(v)}
+                              disabled={deletingVariantId === vid}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition disabled:opacity-50"
+                              title={`Remove "${v.material_name}" from inventory`}
+                            >
+                              <Trash2 className="w-4 h-4 text-slate-400 hover:text-red-500" />
+                            </button>
                           </td>
                         </tr>
                       );

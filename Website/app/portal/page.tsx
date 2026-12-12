@@ -60,19 +60,60 @@ interface MaterialVariant {
   current_stock: number;
 }
 
-interface MaterialLineState {
-  productId: string;
+export interface ItemMaterialComponent {
+  id: string;
   materialVariantId: string;
+  useItemDimensions: boolean;
+  customLength: string;
+  customBreadth: string;
+  inputLengthFeet: string;
+  inputWeightKg: string;
+  quantityConsumed: string;
+  rate: string;
+  itemPrice: string;
   hsnCode: string;
   uom: string;
-  rate: string;
+}
+
+export interface ManufacturedItemState {
+  id: string;
+  productId: string;
   pieceCount: string;
   inputLength: string;
   inputBreadth: string;
-  inputWeightKg: string;
-  quantityConsumed: string;
   itemPrice: string;
+  materials: ItemMaterialComponent[];
 }
+
+const createDefaultMaterial = (variantId: string = '', cat?: string, prodName?: string): ItemMaterialComponent => {
+  const def = getDefaultHsnAndUom(cat, prodName);
+  return {
+    id: Math.random().toString(36).substring(2, 9),
+    materialVariantId: variantId,
+    useItemDimensions: true,
+    customLength: '7',
+    customBreadth: '3',
+    inputLengthFeet: '',
+    inputWeightKg: '',
+    quantityConsumed: '',
+    rate: '',
+    itemPrice: '',
+    hsnCode: def.hsn,
+    uom: def.uom,
+  };
+};
+
+const createDefaultItem = (prodId: string = '', variantId: string = '', cat?: string, prodName?: string): ManufacturedItemState => {
+  return {
+    id: Math.random().toString(36).substring(2, 9),
+    productId: prodId,
+    pieceCount: '1',
+    inputLength: '7',
+    inputBreadth: '3',
+    itemPrice: '',
+    materials: [createDefaultMaterial(variantId, cat, prodName)],
+  };
+};
 
 interface BillItem {
   id: string;
@@ -151,8 +192,8 @@ export default function WorkerPortalPage() {
 
   const [sellingPrice, setSellingPrice] = useState('');
   const [gstRate, setGstRate] = useState('0');
-  const [materialLines, setMaterialLines] = useState<MaterialLineState[]>([
-    { productId: '', materialVariantId: '', hsnCode: '7308', uom: 'RMT', rate: '', pieceCount: '1', inputLength: '7', inputBreadth: '3', inputWeightKg: '', quantityConsumed: '', itemPrice: '' },
+  const [manufacturedItems, setManufacturedItems] = useState<ManufacturedItemState[]>([
+    createDefaultItem('', ''),
   ]);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
@@ -242,11 +283,35 @@ export default function WorkerPortalPage() {
       const res = await fetch('/api/products');
       if (res.ok) {
         const data = await res.json();
-        setProducts(data.products || []);
-        setVariants(data.variants || []);
-        if (data.products && data.products.length > 0) {
-          setSelectedProductId(data.products[0].id);
+        const prods = data.products || [];
+        const vars = data.variants || [];
+        setProducts(prods);
+        setVariants(vars);
+        if (prods.length > 0 && !selectedProductId) {
+          setSelectedProductId(prods[0].id);
         }
+        setManufacturedItems((prev) => {
+          if (prev.length === 1 && !prev[0].productId) {
+            const firstP = prods[0]?.id || '';
+            const firstV = vars[0]?.id || '';
+            const def = getDefaultHsnAndUom(vars[0]?.category, prods[0]?.name);
+            return [
+              {
+                ...prev[0],
+                productId: firstP,
+                materials: [
+                  {
+                    ...prev[0].materials[0],
+                    materialVariantId: firstV,
+                    hsnCode: def.hsn,
+                    uom: def.uom,
+                  },
+                ],
+              },
+            ];
+          }
+          return prev;
+        });
       }
     } catch (e) {
       console.error('Catalog load error:', e);
@@ -277,79 +342,223 @@ export default function WorkerPortalPage() {
     router.push('/login');
   };
 
-  // Material Line Helpers
-  const addMaterialLine = () => {
-    setMaterialLines([
-      ...materialLines,
+  // Helper to calculate dimensional or non-dimensional consumption for a single material component
+  const calculateMaterialDetails = (
+    mat: ItemMaterialComponent,
+    parentItem: ManufacturedItemState,
+    v: MaterialVariant | undefined,
+    formula: FrameFormulaType
+  ) => {
+    if (!v) {
+      return {
+        feet: 0,
+        autoFeet: 0,
+        autoWeightKg: 0,
+        finalWeightKg: 0,
+        actualConsumed: 0,
+        lineCost: 0,
+        isDimensional: false,
+      };
+    }
+
+    const isDimensional = v.category === 'COIL' || v.category === 'PIPE' || v.base_unit === 'FEET';
+    const pcs = Math.max(1, parseInt(parentItem.pieceCount || '1', 10) || 1);
+    const unitCost = Number(v.unit_cost_inr) || 0;
+
+    if (isDimensional) {
+      const l = mat.useItemDimensions ? (parseFloat(parentItem.inputLength) || 0) : (parseFloat(mat.customLength) || 0);
+      const b = mat.useItemDimensions ? (parseFloat(parentItem.inputBreadth) || 0) : (parseFloat(mat.customBreadth) || 0);
+      const autoFeet = calculateRunningFeet(formula, l, b, pcs);
+      const explicitFeet = parseFloat(mat.inputLengthFeet);
+      const finalFeet = !isNaN(explicitFeet) && explicitFeet > 0 ? explicitFeet : autoFeet;
+
+      const bomGrams = Number(v.bom_weight_per_foot_grams) || (v.base_unit === 'GRAM' ? 1000 : 0);
+      const autoWeightGrams = finalFeet * bomGrams;
+      const autoWeightKg = autoWeightGrams / 1000.0;
+      const explicitKg = parseFloat(mat.inputWeightKg);
+      const finalWeightKg = !isNaN(explicitKg) && explicitKg > 0 ? explicitKg : autoWeightKg;
+
+      let actualConsumed = 0;
+      let lineCost = 0;
+      if (v.base_unit === 'GRAM') {
+        actualConsumed = finalWeightKg * 1000.0;
+        lineCost = actualConsumed * unitCost;
+      } else if (v.base_unit === 'FEET') {
+        actualConsumed = finalFeet;
+        lineCost = finalFeet * unitCost;
+      } else {
+        actualConsumed = finalWeightKg;
+        lineCost = finalWeightKg * unitCost;
+      }
+
+      return {
+        feet: finalFeet,
+        autoFeet,
+        autoWeightKg,
+        finalWeightKg,
+        actualConsumed,
+        lineCost,
+        isDimensional: true,
+      };
+    } else {
+      const qty = parseFloat(mat.quantityConsumed) || parseFloat(mat.inputWeightKg) || 0;
+      const finalWeightKg = v.base_unit === 'KG' ? qty : 0;
+      const actualConsumed = qty;
+      const lineCost = qty * unitCost;
+
+      return {
+        feet: 0,
+        autoFeet: 0,
+        autoWeightKg: 0,
+        finalWeightKg,
+        actualConsumed,
+        lineCost,
+        isDimensional: false,
+      };
+    }
+  };
+
+  // Item & Material Handlers
+  const addManufacturedItem = () => {
+    const firstP = products[0]?.id || '';
+    const firstV = variants[0]?.id || '';
+    const def = getDefaultHsnAndUom(variants[0]?.category, products[0]?.name);
+    setManufacturedItems((prev) => [
+      ...prev,
       {
-        productId: selectedProductId !== 'OTHER' ? selectedProductId : '',
-        materialVariantId: '',
-        hsnCode: '7308',
-        uom: 'RMT',
-        rate: '',
+        id: Math.random().toString(36).substring(2, 9),
+        productId: firstP,
         pieceCount: '1',
         inputLength: '7',
         inputBreadth: '3',
-        inputWeightKg: '',
-        quantityConsumed: '',
         itemPrice: '',
+        materials: [
+          {
+            id: Math.random().toString(36).substring(2, 9),
+            materialVariantId: firstV,
+            useItemDimensions: true,
+            customLength: '7',
+            customBreadth: '3',
+            inputLengthFeet: '',
+            inputWeightKg: '',
+            quantityConsumed: '',
+            rate: '',
+            itemPrice: '',
+            hsnCode: def.hsn,
+            uom: def.uom,
+          },
+        ],
       },
     ]);
   };
 
-  const removeMaterialLine = (index: number) => {
-    if (materialLines.length === 1) return;
-    setMaterialLines(materialLines.filter((_, i) => i !== index));
+  const removeManufacturedItem = (itemIdx: number) => {
+    if (manufacturedItems.length <= 1) return;
+    setManufacturedItems((prev) => prev.filter((_, i) => i !== itemIdx));
   };
 
-  const updateMaterialLine = (index: number, field: keyof MaterialLineState, value: string) => {
-    const updated = [...materialLines];
-    updated[index] = { ...updated[index], [field]: value };
+  const updateManufacturedItem = (
+    itemIdx: number,
+    field: keyof Omit<ManufacturedItemState, 'id' | 'materials'>,
+    value: string
+  ) => {
+    setManufacturedItems((prev) => {
+      const next = [...prev];
+      next[itemIdx] = { ...next[itemIdx], [field]: value };
+      if (field === 'productId' && value === 'OTHER') {
+        setShowNewProductBox(true);
+      }
+      return next;
+    });
+  };
 
-    if (field === 'productId' && value === 'OTHER') {
-      setShowNewProductBox(true);
-    }
+  const addMaterialToItem = (itemIdx: number) => {
+    const item = manufacturedItems[itemIdx];
+    const firstV = variants[0]?.id || '';
+    const prod = products.find((p) => p.id === item?.productId);
+    const def = getDefaultHsnAndUom(variants[0]?.category, prod?.name);
 
-    if (field === 'materialVariantId') {
-      const chosenV = variants.find((v) => v.id === value);
-      if (chosenV) {
-        const def = getDefaultHsnAndUom(chosenV.category, chosenV.name);
-        updated[index].hsnCode = def.hsn;
-        updated[index].uom = def.uom;
-        if (chosenV.category === 'PAINT' || chosenV.category === 'HINGES') {
-          updated[index].productId = 'DIRECT';
-        } else if (!updated[index].productId || updated[index].productId === 'DIRECT') {
-          updated[index].productId = products[0]?.id || '';
+    setManufacturedItems((prev) => {
+      const next = [...prev];
+      const curItem = { ...next[itemIdx] };
+      curItem.materials = [
+        ...curItem.materials,
+        {
+          id: Math.random().toString(36).substring(2, 9),
+          materialVariantId: firstV,
+          useItemDimensions: true,
+          customLength: curItem.inputLength || '7',
+          customBreadth: curItem.inputBreadth || '3',
+          inputLengthFeet: '',
+          inputWeightKg: '',
+          quantityConsumed: '',
+          rate: '',
+          itemPrice: '',
+          hsnCode: def.hsn,
+          uom: def.uom,
+        },
+      ];
+      next[itemIdx] = curItem;
+      return next;
+    });
+  };
+
+  const removeMaterialFromItem = (itemIdx: number, matIdx: number) => {
+    setManufacturedItems((prev) => {
+      const next = [...prev];
+      const curItem = { ...next[itemIdx] };
+      if (curItem.materials.length <= 1) return prev;
+      curItem.materials = curItem.materials.filter((_, m) => m !== matIdx);
+      next[itemIdx] = curItem;
+      return next;
+    });
+  };
+
+  const updateItemMaterial = (
+    itemIdx: number,
+    matIdx: number,
+    field: keyof Omit<ItemMaterialComponent, 'id'>,
+    value: any
+  ) => {
+    setManufacturedItems((prev) => {
+      const next = [...prev];
+      const curItem = { ...next[itemIdx] };
+      const mats = [...curItem.materials];
+      mats[matIdx] = { ...mats[matIdx], [field]: value };
+
+      if (field === 'materialVariantId') {
+        const chosenV = variants.find((v) => v.id === value);
+        const prod = products.find((p) => p.id === curItem.productId);
+        if (chosenV) {
+          const def = getDefaultHsnAndUom(chosenV.category, prod?.name || chosenV.name);
+          mats[matIdx].hsnCode = def.hsn;
+          mats[matIdx].uom = def.uom;
         }
       }
-    }
 
-    // Auto-calculate Item Price when Rate is entered
-    if (field === 'rate') {
-      const rateNum = parseFloat(value);
-      const line = updated[index];
-      const chosenV = variants.find((v) => v.id === line.materialVariantId);
-      const lineProd = products.find((p) => p.id === (line.productId || selectedProductId));
-      const lineFormula: FrameFormulaType = lineProd ? lineProd.frame_formula_type : 'DOOR_2L_PLUS_B';
-      const pcs = Math.max(1, parseInt(line.pieceCount || '1', 10) || 1);
-      const isDim = chosenV?.category === 'COIL' || chosenV?.category === 'PIPE' || chosenV?.base_unit === 'FEET';
-      const feet = isDim
-        ? calculateRunningFeet(lineFormula, parseFloat(line.inputLength) || 0, parseFloat(line.inputBreadth) || 0, pcs)
-        : 0;
-      const grams = isDim ? feet * (Number(chosenV?.bom_weight_per_foot_grams) || 0) : 0;
-      const weightKg = parseFloat(line.inputWeightKg) > 0 ? parseFloat(line.inputWeightKg) : grams / 1000.0;
-      const billQty =
-        line.uom.toUpperCase() === 'RMT' || line.uom.toUpperCase() === 'FT'
-          ? feet
-          : line.uom.toLowerCase() === 'kg'
-          ? weightKg
-          : parseFloat(line.quantityConsumed) || pcs;
-      if (!isNaN(rateNum) && rateNum > 0 && billQty > 0) {
-        updated[index].itemPrice = (rateNum * billQty).toFixed(2);
+      if (field === 'rate') {
+        const rateNum = parseFloat(value);
+        const mat = mats[matIdx];
+        const v = variants.find((variant) => variant.id === mat.materialVariantId);
+        const prod = products.find((p) => p.id === curItem.productId);
+        const formula: FrameFormulaType = prod ? prod.frame_formula_type : 'DOOR_2L_PLUS_B';
+        const calc = calculateMaterialDetails(mat, curItem, v, formula);
+        const pcs = Math.max(1, parseInt(curItem.pieceCount || '1', 10) || 1);
+        const billQty = mat.uom.toUpperCase() === 'RMT' || mat.uom.toUpperCase() === 'FT'
+          ? calc.feet
+          : mat.uom.toLowerCase() === 'kg'
+          ? calc.finalWeightKg
+          : parseFloat(mat.quantityConsumed) || pcs;
+
+        if (!isNaN(rateNum) && rateNum > 0 && billQty > 0) {
+          mats[matIdx].itemPrice = (rateNum * billQty).toFixed(2);
+        }
       }
-    }
 
-    setMaterialLines(updated);
+      curItem.materials = mats;
+      next[itemIdx] = curItem;
+      return next;
+    });
   };
 
   const handleAddNewProduct = async () => {
@@ -373,13 +582,8 @@ export default function WorkerPortalPage() {
         const updatedProducts = [...products.filter((p) => p.id !== data.product.id), data.product];
         setProducts(updatedProducts);
         setSelectedProductId(data.product.id);
-        // Assign new product to any line that had 'OTHER' selected
-        setMaterialLines((prev) =>
-          prev.map((l, idx) =>
-            l.productId === 'OTHER' || (idx === prev.length - 1 && !l.productId)
-              ? { ...l, productId: data.product.id }
-              : l
-          )
+        setManufacturedItems((prev) =>
+          prev.map((it) => (it.productId === 'OTHER' ? { ...it, productId: data.product.id } : it))
         );
         setShowNewProductBox(false);
         setNewProductName('');
@@ -401,50 +605,35 @@ export default function WorkerPortalPage() {
       ? selectedProduct.frame_formula_type
       : 'DOOR_2L_PLUS_B';
 
-  // Live Calculations for Preview (supports per-line product formula & individual item prices)
+  // Live Calculations for Preview (supports per-item & per-material quantities & prices)
   let totalMetalWeightKg = 0;
   let totalRunningFeet = 0;
   let estimatedProductionCost = 0;
   let combinedItemsPrice = 0;
 
-  materialLines.forEach((line) => {
-    const linePriceVal = parseFloat(line.itemPrice);
-    if (!isNaN(linePriceVal) && linePriceVal > 0) {
-      combinedItemsPrice += linePriceVal;
+  manufacturedItems.forEach((item) => {
+    const itemPriceVal = parseFloat(item.itemPrice);
+    if (!isNaN(itemPriceVal) && itemPriceVal > 0) {
+      combinedItemsPrice += itemPriceVal;
     }
 
-    const v = variants.find((item) => item.id === line.materialVariantId);
-    if (!v) return;
-
-    const lineProd = products.find((p) => p.id === (line.productId || selectedProductId));
+    const lineProd = products.find((p) => p.id === item.productId);
     const lineFormula: FrameFormulaType = lineProd ? lineProd.frame_formula_type : formulaType;
 
-    const isDim = v.category === 'COIL' || v.category === 'PIPE' || v.base_unit === 'FEET';
-    const pcs = Math.max(1, parseInt(line.pieceCount || '1', 10) || 1);
-    if (isDim) {
-      const feet = calculateRunningFeet(
-        lineFormula,
-        parseFloat(line.inputLength) || 0,
-        parseFloat(line.inputBreadth) || 0,
-        pcs
-      );
-      totalRunningFeet += feet;
-      const autoGrams = feet * (Number(v.bom_weight_per_foot_grams) || 0);
-      const explicitKg = parseFloat(line.inputWeightKg);
-      const lineWeightKg = !isNaN(explicitKg) && explicitKg > 0 ? explicitKg : autoGrams / 1000.0;
-      totalMetalWeightKg += lineWeightKg;
-      if (v.base_unit === 'GRAM') {
-        estimatedProductionCost += lineWeightKg * 1000.0 * (Number(v.unit_cost_inr) || 0);
-      } else if (v.base_unit === 'FEET') {
-        estimatedProductionCost += feet * (Number(v.unit_cost_inr) || 0);
-      } else {
-        estimatedProductionCost += lineWeightKg * (Number(v.unit_cost_inr) || 0);
+    item.materials.forEach((mat) => {
+      const matPriceVal = parseFloat(mat.itemPrice);
+      if (!isNaN(matPriceVal) && matPriceVal > 0 && (!itemPriceVal || itemPriceVal <= 0)) {
+        combinedItemsPrice += matPriceVal;
       }
-    } else {
-      const qty = parseFloat(line.quantityConsumed) || parseFloat(line.inputWeightKg) || 0;
-      if (v.base_unit === 'KG') totalMetalWeightKg += qty;
-      estimatedProductionCost += qty * (Number(v.unit_cost_inr) || 0);
-    }
+
+      const v = variants.find((itemV) => itemV.id === mat.materialVariantId);
+      if (!v) return;
+
+      const calc = calculateMaterialDetails(mat, item, v, lineFormula);
+      totalRunningFeet += calc.feet;
+      totalMetalWeightKg += calc.finalWeightKg;
+      estimatedProductionCost += calc.lineCost;
+    });
   });
 
   const effectiveBaseAmount =
@@ -457,6 +646,50 @@ export default function WorkerPortalPage() {
   );
 
   const handlePreviewDraftInvoice = () => {
+    const draftItems: any[] = [];
+
+    manufacturedItems.forEach((item) => {
+      const lineProd = products.find((p) => p.id === item.productId);
+      const lineFormula: FrameFormulaType = lineProd ? lineProd.frame_formula_type : 'DOOR_2L_PLUS_B';
+      const pcs = Math.max(1, parseInt(item.pieceCount || '1', 10) || 1);
+      const itemPriceVal = parseFloat(item.itemPrice) || 0;
+
+      item.materials.forEach((mat, mIdx) => {
+        const v = variants.find((variant) => variant.id === mat.materialVariantId);
+        const calc = calculateMaterialDetails(mat, item, v, lineFormula);
+        const billQty = mat.uom.toUpperCase() === 'RMT' || mat.uom.toUpperCase() === 'FT'
+          ? calc.feet
+          : mat.uom.toLowerCase() === 'kg'
+          ? calc.finalWeightKg
+          : parseFloat(mat.quantityConsumed) || pcs;
+
+        const matPriceVal = parseFloat(mat.itemPrice) || 0;
+        const lineAmt = matPriceVal > 0 
+          ? matPriceVal 
+          : (mIdx === 0 && itemPriceVal > 0 ? itemPriceVal : 0);
+
+        draftItems.push({
+          material_name: v?.name || 'ITEM',
+          category: v?.category || 'COIL',
+          calculated_feet: calc.feet,
+          actual_quantity_consumed: calc.actualConsumed,
+          unit: v?.base_unit || 'KG',
+          item_details: {
+            item_detail: lineProd && item.productId !== 'DIRECT' 
+              ? `${lineProd.name} (${v?.name || ''})` 
+              : v?.name || 'ITEM',
+            hsn_code: mat.hsnCode || '7308',
+            billing_qty: billQty || 1,
+            uom: mat.uom || 'RMT',
+            rate: parseFloat(mat.rate) || (billQty > 0 ? lineAmt / billQty : lineAmt),
+            gst_percent: numericGstRate,
+            gst_amount: lineAmt * (numericGstRate / 100.0),
+            taxable_amount: lineAmt,
+          },
+        });
+      });
+    });
+
     const draftBill = {
       bill_number: 'DRAFT-PREVIEW',
       customer_name: customerName.trim() || 'Party Name',
@@ -477,35 +710,7 @@ export default function WorkerPortalPage() {
         place_of_supply: placeOfSupply.trim() || partyAddress.trim() || partyState,
         narration: narration.trim(),
       },
-      items: materialLines.map((line) => {
-        const v = variants.find((item) => item.id === line.materialVariantId);
-        const lineProd = products.find((p) => p.id === (line.productId || selectedProductId));
-        const lineFormula: FrameFormulaType = lineProd ? lineProd.frame_formula_type : 'DOOR_2L_PLUS_B';
-        const pcs = Math.max(1, parseInt(line.pieceCount || '1', 10) || 1);
-        const isDim = v?.category === 'COIL' || v?.category === 'PIPE' || v?.base_unit === 'FEET';
-        const feet = isDim ? calculateRunningFeet(lineFormula, parseFloat(line.inputLength) || 0, parseFloat(line.inputBreadth) || 0, pcs) : 0;
-        const grams = isDim ? feet * (Number(v?.bom_weight_per_foot_grams) || 0) : 0;
-        const weightKg = parseFloat(line.inputWeightKg) > 0 ? parseFloat(line.inputWeightKg) : grams / 1000.0;
-        const billQty = line.uom.toUpperCase() === 'RMT' || line.uom.toUpperCase() === 'FT' ? feet : line.uom.toLowerCase() === 'kg' ? weightKg : parseFloat(line.quantityConsumed) || pcs;
-        const lineAmt = parseFloat(line.itemPrice) || 0;
-        return {
-          material_name: v?.name || 'ITEM',
-          category: v?.category || 'COIL',
-          calculated_feet: feet,
-          actual_quantity_consumed: v?.base_unit === 'GRAM' ? weightKg * 1000 : billQty,
-          unit: v?.base_unit || 'KG',
-          item_details: {
-            item_detail: lineProd && line.productId !== 'DIRECT' ? `${lineProd.name} (${v?.name || ''})` : v?.name || 'ITEM',
-            hsn_code: line.hsnCode || '7308',
-            billing_qty: billQty || 1,
-            uom: line.uom || 'RMT',
-            rate: parseFloat(line.rate) || (billQty > 0 ? lineAmt / billQty : lineAmt),
-            gst_percent: numericGstRate,
-            gst_amount: lineAmt * (numericGstRate / 100.0),
-            taxable_amount: lineAmt,
-          },
-        };
-      }),
+      items: draftItems,
     };
     openAndPrintTaxInvoice(draftBill, 'Draft Preview');
   };
@@ -519,27 +724,68 @@ export default function WorkerPortalPage() {
       return;
     }
     if (effectiveBaseAmount <= 0) {
-      setFormError('Please enter individual item prices or a base selling price');
+      setFormError('Please enter item prices or a base selling price');
       return;
     }
 
-    for (let i = 0; i < materialLines.length; i++) {
-      if (!materialLines[i].materialVariantId) {
-        setFormError(`Please select a material for item #${i + 1}`);
-        return;
+    for (let i = 0; i < manufacturedItems.length; i++) {
+      const it = manufacturedItems[i];
+      for (let j = 0; j < it.materials.length; j++) {
+        if (!it.materials[j].materialVariantId) {
+          setFormError(`Please select a material for Item #${i + 1}, Material #${j + 1}`);
+          return;
+        }
       }
     }
 
-    // Determine primary product_id from the first line that has a frame product selected, or fallback to first product
-    const firstLineWithProduct = materialLines.find(
-      (l) => l.productId && l.productId !== 'DIRECT' && l.productId !== 'OTHER'
+    const firstValidProd = manufacturedItems.find(
+      (it) => it.productId && it.productId !== 'DIRECT' && it.productId !== 'OTHER'
     );
-    const resolvedPrimaryProductId =
-      firstLineWithProduct?.productId ||
-      (selectedProductId && selectedProductId !== 'OTHER' ? selectedProductId : products[0]?.id);
+    const resolvedPrimaryProductId = firstValidProd?.productId || products[0]?.id;
 
     setSubmitting(true);
     try {
+      const flatItems: any[] = [];
+
+      manufacturedItems.forEach((item) => {
+        const lineProd = products.find((p) => p.id === item.productId);
+        const pcs = Math.max(1, parseInt(item.pieceCount || '1', 10) || 1);
+        const itemPriceVal = parseFloat(item.itemPrice) || 0;
+
+        item.materials.forEach((mat, mIdx) => {
+          const v = variants.find((variant) => variant.id === mat.materialVariantId);
+          const isDim = v?.category === 'COIL' || v?.category === 'PIPE' || v?.base_unit === 'FEET';
+          const l = mat.useItemDimensions ? (parseFloat(item.inputLength) || undefined) : (parseFloat(mat.customLength) || undefined);
+          const b = mat.useItemDimensions ? (parseFloat(item.inputBreadth) || undefined) : (parseFloat(mat.customBreadth) || undefined);
+          const matPriceVal = parseFloat(mat.itemPrice);
+          const linePrice = !isNaN(matPriceVal) && matPriceVal > 0 
+            ? matPriceVal 
+            : (mIdx === 0 && itemPriceVal > 0 ? itemPriceVal : undefined);
+
+          flatItems.push({
+            product_id:
+              item.productId && item.productId !== 'DIRECT' && item.productId !== 'OTHER'
+                ? item.productId
+                : resolvedPrimaryProductId,
+            material_variant_id: mat.materialVariantId,
+            item_detail:
+              lineProd && item.productId !== 'DIRECT'
+                ? `${lineProd.name} (${v?.name || ''})`
+                : v?.name || 'STEEL ITEM',
+            hsn_code: mat.hsnCode || '7308',
+            uom: mat.uom || (isDim ? 'RMT' : v?.base_unit === 'GRAM' ? 'kg' : v?.base_unit || 'PCS'),
+            rate: mat.rate ? parseFloat(mat.rate) : undefined,
+            piece_count: pcs,
+            input_length: l,
+            input_breadth: b,
+            input_weight_kg: mat.inputWeightKg ? parseFloat(mat.inputWeightKg) : undefined,
+            quantity_consumed: mat.quantityConsumed ? parseFloat(mat.quantityConsumed) : undefined,
+            item_price_inr: linePrice,
+            gst_percent: numericGstRate,
+          });
+        });
+      });
+
       const payload = {
         product_id: resolvedPrimaryProductId,
         custom_product_name: newProductName.trim() || undefined,
@@ -559,31 +805,7 @@ export default function WorkerPortalPage() {
           place_of_supply: placeOfSupply.trim() || partyAddress.trim() || partyState,
           narration: narration.trim(),
         },
-        items: materialLines.map((line) => {
-          const v = variants.find((item) => item.id === line.materialVariantId);
-          const lineProd = products.find((p) => p.id === (line.productId || selectedProductId));
-          return {
-            product_id:
-              line.productId && line.productId !== 'DIRECT' && line.productId !== 'OTHER'
-                ? line.productId
-                : resolvedPrimaryProductId,
-            material_variant_id: line.materialVariantId,
-            item_detail:
-              lineProd && line.productId !== 'DIRECT'
-                ? `${lineProd.name} (${v?.name || ''})`
-                : v?.name || 'STEEL ITEM',
-            hsn_code: line.hsnCode || '7308',
-            uom: line.uom || 'RMT',
-            rate: line.rate ? parseFloat(line.rate) : undefined,
-            piece_count: line.pieceCount ? parseInt(line.pieceCount, 10) : 1,
-            input_length: line.inputLength ? parseFloat(line.inputLength) : undefined,
-            input_breadth: line.inputBreadth ? parseFloat(line.inputBreadth) : undefined,
-            input_weight_kg: line.inputWeightKg ? parseFloat(line.inputWeightKg) : undefined,
-            quantity_consumed: line.quantityConsumed ? parseFloat(line.quantityConsumed) : undefined,
-            item_price_inr: line.itemPrice ? parseFloat(line.itemPrice) : undefined,
-            gst_percent: numericGstRate,
-          };
-        }),
+        items: flatItems,
       };
 
       const res = await fetch('/api/bills', {
@@ -607,14 +829,9 @@ export default function WorkerPortalPage() {
       setSellingPrice('');
       setNewProductName('');
       setShowNewProductBox(false);
-      setMaterialLines([
-        { productId: '', materialVariantId: '', hsnCode: '7308', uom: 'RMT', rate: '', pieceCount: '1', inputLength: '7', inputBreadth: '3', inputWeightKg: '', quantityConsumed: '', itemPrice: '' },
-      ]);
+      setManufacturedItems([createDefaultItem(products[0]?.id || '', variants[0]?.id || '')]);
       await Promise.all([loadCatalog(), loadBills()]);
       setActiveTab('dashboard');
-      if (data.bill) {
-        openDecisionModal(data.bill);
-      }
     } catch (err: any) {
       setFormError(err.message || 'Network error occurred');
     } finally {
@@ -978,9 +1195,6 @@ export default function WorkerPortalPage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs px-3 py-1 rounded-full bg-[#EEF5FC] dark:bg-sky-950/60 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/30 font-mono font-semibold">
-                    {formulaType === 'DOOR_2L_PLUS_B' ? 'Rule: (2L + B)' : 'Rule: 2(L + B)'}
-                  </span>
                   <button
                     type="button"
                     onClick={() => setActiveTab('dashboard')}
@@ -1107,245 +1321,317 @@ export default function WorkerPortalPage() {
                 </div>
               )}
 
-              {/* Step 2: Material Lines, Measurements & Auto-Calculated Length / Weight */}
-              <div className="space-y-3 mb-5">
-                <div className="flex items-center justify-between flex-wrap gap-2">
-                  <label className="text-xs font-bold uppercase text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    <Layers className="w-3.5 h-3.5 text-[#006EC4]" />
-                    2. Measurements, Material Used &amp; Automated Length / Weight Calculation
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowNewProductBox(!showNewProductBox)}
-                      className="text-xs px-3 py-1.5 rounded-[10px] bg-white dark:bg-slate-800 hover:bg-slate-50 text-[#006EC4] dark:text-sky-300 border border-slate-200 dark:border-slate-700 font-medium flex items-center gap-1 transition"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      {showNewProductBox ? 'Hide New Product' : '+ Add New Product'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={addMaterialLine}
-                      className="text-xs px-3.5 py-1.5 rounded-[10px] bg-[#006EC4] hover:bg-[#005A9E] text-white font-medium flex items-center gap-1 transition shadow-sm"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      + Add Another Item
-                    </button>
+              {/* Step 2: Manufactured Items & Component Materials Used (Multi-Material BOM) */}
+              <div className="space-y-4 mb-5">
+                <div className="flex items-start sm:items-center justify-between gap-3">
+                  <div>
+                    <label className="text-xs font-bold uppercase text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <Layers className="w-4 h-4 text-[#006EC4]" />
+                      2. Items Built, Dimensions &amp; Materials Used (BOM)
+                    </label>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Each item built (e.g. Door, Window) can use multiple materials (Coil, Pipe, Hinges, Paint) with automated quantity &amp; weight calculation.
+                    </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={addManufacturedItem}
+                    className="shrink-0 text-xs px-3.5 py-2 rounded-[10px] bg-[#006EC4] hover:bg-[#005A9E] text-white font-medium flex items-center gap-1.5 transition shadow-sm"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>+ Add Another Item Built</span>
+                  </button>
                 </div>
 
+                {manufacturedItems.map((item, itemIdx) => {
+                  const lineProd = products.find((p) => p.id === item.productId);
+                  const isDirectItem = item.productId === 'DIRECT';
+                  const formula: FrameFormulaType = lineProd ? lineProd.frame_formula_type : formulaType;
+                  const pcs = Math.max(1, parseInt(item.pieceCount || '1', 10) || 1);
+                  const itemLength = parseFloat(item.inputLength) || 0;
+                  const itemBreadth = parseFloat(item.inputBreadth) || 0;
+                  const itemPerimeterFeet = calculateRunningFeet(formula, itemLength, itemBreadth, 1);
 
-                {materialLines.map((line, idx) => {
-                  const selectedV = variants.find((v) => v.id === line.materialVariantId);
-                  const isDirectItem =
-                    line.productId === 'DIRECT' ||
-                    selectedV?.category === 'PAINT' ||
-                    selectedV?.category === 'HINGES';
-                  const lineProd = !isDirectItem
-                    ? products.find((p) => p.id === (line.productId || selectedProductId))
-                    : null;
-                  const lineFormula: FrameFormulaType = lineProd ? lineProd.frame_formula_type : formulaType;
-                  const pcs = Math.max(1, parseInt(line.pieceCount || '1', 10) || 1);
-                  const isDimensional =
-                    !isDirectItem &&
-                    (selectedV?.category === 'COIL' ||
-                      selectedV?.category === 'PIPE' ||
-                      selectedV?.base_unit === 'FEET');
-                  const feet = isDimensional
-                    ? calculateRunningFeet(
-                        lineFormula,
-                        parseFloat(line.inputLength) || 0,
-                        parseFloat(line.inputBreadth) || 0,
-                        pcs
-                      )
-                    : 0;
-                  const grams = isDimensional
-                    ? feet * (Number(selectedV?.bom_weight_per_foot_grams) || 0)
-                    : 0;
-                  const autoWeightKg = (grams / 1000.0).toFixed(2);
+                  // Calculate item-level aggregates
+                  let itemTotalMetalKg = 0;
+                  let itemEstCost = 0;
+                  item.materials.forEach((mat) => {
+                    const v = variants.find((variant) => variant.id === mat.materialVariantId);
+                    const calc = calculateMaterialDetails(mat, item, v, formula);
+                    itemTotalMetalKg += calc.finalWeightKg;
+                    itemEstCost += calc.lineCost;
+                  });
 
                   return (
-                    <div key={idx} className="p-4 bg-[#F8FAFC] dark:bg-slate-900/70 rounded-2xl border border-slate-200/80 dark:border-slate-800 space-y-3.5">
+                    <div
+                      key={item.id}
+                      className="p-4 sm:p-5 bg-[#F8FAFC] dark:bg-slate-900/70 rounded-2xl border border-slate-200/80 dark:border-slate-800 space-y-4 shadow-sm"
+                    >
+                      {/* Item Header */}
                       <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200/80 dark:border-slate-800">
-                        <span className="text-xs font-bold uppercase tracking-wider text-[#006EC4] dark:text-sky-400 font-mono">
-                          Item #{idx + 1}{' '}
-                          {isDirectItem
-                            ? `— ${selectedV ? selectedV.name : 'Direct Item (Paint / Hardware)'}`
-                            : lineProd
-                            ? `— ${lineProd.name}`
-                            : ''}
-                        </span>
-                        {materialLines.length > 1 && (
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-bold uppercase tracking-wider text-[#006EC4] dark:text-sky-400 font-mono">
+                            Item #{itemIdx + 1} — {lineProd ? lineProd.name : isDirectItem ? 'Direct Item' : 'Manufactured Product'}
+                          </span>
+                          {!isDirectItem && itemPerimeterFeet > 0 && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700 font-mono">
+                              Perimeter: {itemPerimeterFeet.toFixed(2)} ft / unit
+                            </span>
+                          )}
+                        </div>
+                        {manufacturedItems.length > 1 && (
                           <button
                             type="button"
-                            onClick={() => removeMaterialLine(idx)}
-                            className="text-slate-500 hover:text-red-600 text-xs flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
-                            title="Remove Line"
+                            onClick={() => removeManufacturedItem(itemIdx)}
+                            className="text-slate-500 hover:text-red-600 text-xs flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 transition"
+                            title="Remove Entire Item"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                            <span>Remove</span>
+                            <span>Remove Item</span>
                           </button>
                         )}
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                      {/* Parent Item Built Configuration */}
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-white dark:bg-slate-950 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800">
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Item Built <span className="text-red-500">*</span></label>
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            Item Built / Product <span className="text-red-500">*</span>
+                          </label>
                           <select
-                            value={
-                              isDirectItem
-                                ? 'DIRECT'
-                                : line.productId || (selectedProductId !== 'OTHER' ? selectedProductId : '')
-                            }
-                            onChange={(e) => updateMaterialLine(idx, 'productId', e.target.value)}
-                            className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-[#006EC4]"
+                            value={item.productId}
+                            onChange={(e) => updateManufacturedItem(itemIdx, 'productId', e.target.value)}
+                            className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-medium focus:outline-none focus:border-[#006EC4]"
                           >
                             {products.map((p) => (
                               <option key={p.id} value={p.id}>
                                 {p.name}
                               </option>
                             ))}
-                            <option value="DIRECT">Direct Item (Paint / Hinges / Other)</option>
+                            <option value="DIRECT">Direct Item (Hardware / Paint / Other)</option>
                             <option value="OTHER">Other / + Add New Product...</option>
                           </select>
                         </div>
 
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Material Used <span className="text-red-500">*</span></label>
-                          <select
-                            value={line.materialVariantId}
-                            onChange={(e) => updateMaterialLine(idx, 'materialVariantId', e.target.value)}
-                            className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-[#006EC4]"
-                            required
-                          >
-                            <option value="">Choose Material...</option>
-                            {variants.map((v) => (
-                              <option key={v.id} value={v.id}>
-                                [{v.category}] {v.name} (Stock: {v.base_unit === 'GRAM' ? `${(v.current_stock / 1000).toFixed(1)} kg` : `${v.current_stock} ${v.base_unit}`})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">HSN &amp; UOM</label>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <input
-                              type="text"
-                              value={line.hsnCode}
-                              onChange={(e) => updateMaterialLine(idx, 'hsnCode', e.target.value)}
-                              placeholder="7308"
-                              className="w-full px-2.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs font-mono"
-                              title="HSN Code"
-                            />
-                            <select
-                              value={line.uom}
-                              onChange={(e) => updateMaterialLine(idx, 'uom', e.target.value)}
-                              className="w-full px-2 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs font-mono"
-                              title="Unit of Measure"
-                            >
-                              <option value="RMT">RMT</option>
-                              <option value="kg">kg</option>
-                              <option value="FT">FT</option>
-                              <option value="PCS">PCS</option>
-                              <option value="LTR">LTR</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-medium text-[#006EC4] dark:text-sky-400 mb-1">
-                            Rate &amp; Item #{idx + 1} Amount (₹)
+                          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                            Units / Pcs Built
                           </label>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={line.rate}
-                              onChange={(e) => updateMaterialLine(idx, 'rate', e.target.value)}
-                              placeholder="Rate"
-                              className="w-full px-2.5 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs font-mono"
-                              title="Rate per unit (optional)"
-                            />
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={line.itemPrice}
-                              onChange={(e) => updateMaterialLine(idx, 'itemPrice', e.target.value)}
-                              placeholder="Amount ₹"
-                              className="w-full px-2.5 py-2.5 bg-white dark:bg-slate-900 border border-[#006EC4] rounded-[10px] text-[#006EC4] dark:text-sky-300 text-xs font-mono font-bold focus:outline-none focus:ring-2 focus:ring-[#006EC4]/20"
-                            />
-                          </div>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={item.pieceCount}
+                            onChange={(e) => updateManufacturedItem(itemIdx, 'pieceCount', e.target.value)}
+                            placeholder="1"
+                            className="w-full px-3 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                          />
                         </div>
-                      </div>
 
+                        {!isDirectItem ? (
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                              Dimensions (L × B ft)
+                            </label>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={item.inputLength}
+                                onChange={(e) => updateManufacturedItem(itemIdx, 'inputLength', e.target.value)}
+                                placeholder="L (ft)"
+                                className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                                title="Length in feet"
+                              />
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={item.inputBreadth}
+                                onChange={(e) => updateManufacturedItem(itemIdx, 'inputBreadth', e.target.value)}
+                                placeholder="B (ft)"
+                                className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                                title="Breadth in feet"
+                              />
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center text-xs text-slate-400 pt-5">
+                            Direct material consumption
+                          </div>
+                        )}
 
-                      {isDimensional ? (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-center bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800">
-                          <div>
-                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 font-mono">Length (L ft)</label>
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={line.inputLength}
-                              onChange={(e) => updateMaterialLine(idx, 'inputLength', e.target.value)}
-                              placeholder="7"
-                              className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
-                              required
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 font-mono">Breadth (B ft)</label>
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={line.inputBreadth}
-                              onChange={(e) => updateMaterialLine(idx, 'inputBreadth', e.target.value)}
-                              placeholder="3"
-                              className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
-                              required
-                            />
-                          </div>
-                          <div>
-                            <span className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 font-mono">Auto Length Used</span>
-                            <span className="block px-2.5 py-2 bg-[#EEF5FC] dark:bg-sky-950/60 border border-[#006EC4]/30 rounded-lg text-[#006EC4] dark:text-sky-300 font-mono text-xs font-bold">
-                              {feet.toFixed(2)} ft
-                            </span>
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 font-mono">Weight (kg) (Auto: {autoWeightKg})</label>
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={line.inputWeightKg}
-                              onChange={(e) => updateMaterialLine(idx, 'inputWeightKg', e.target.value)}
-                              placeholder={`${autoWeightKg} kg (auto)`}
-                              className="w-full px-2.5 py-2 bg-[#FFF4E5]/60 dark:bg-slate-950 border border-amber-400/50 rounded-lg text-amber-700 dark:text-amber-300 text-xs font-mono font-bold"
-                            />
-                          </div>
-                        </div>
-                      ) : selectedV ? (
-                        <div className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 sm:w-1/2">
-                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 font-mono">
-                            Quantity / Weight Consumed ({selectedV.base_unit})
+                        <div>
+                          <label className="block text-xs font-semibold text-[#006EC4] dark:text-sky-400 mb-1">
+                            Item Selling Price (₹)
                           </label>
                           <input
                             type="number"
                             step="0.01"
-                            value={line.quantityConsumed}
-                            onChange={(e) => updateMaterialLine(idx, 'quantityConsumed', e.target.value)}
-                            placeholder={selectedV.base_unit === 'PIECE' ? 'e.g. 3' : 'e.g. 5'}
-                            className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
-                            required
+                            value={item.itemPrice}
+                            onChange={(e) => updateManufacturedItem(itemIdx, 'itemPrice', e.target.value)}
+                            placeholder="e.g. 4500"
+                            className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-[#006EC4] rounded-lg text-[#006EC4] dark:text-sky-300 text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-[#006EC4]"
+                            title="Finished item price"
                           />
                         </div>
-                      ) : null}
+                      </div>
+
+                      {/* Component Materials Used (BOM Breakdown) */}
+                      <div className="space-y-3 pt-1">
+                        <div className="flex items-center justify-between flex-wrap gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                            <span>Materials &amp; Hardware Used for this {lineProd?.name || 'Item'}:</span>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-sky-100 dark:bg-sky-950 text-[#006EC4] dark:text-sky-300">
+                              {item.materials.length} Material{item.materials.length > 1 ? 's' : ''} Attached
+                            </span>
+                          </span>
+                        </div>
+
+                        {item.materials.map((mat, matIdx) => {
+                          const chosenV = variants.find((v) => v.id === mat.materialVariantId);
+                          const calc = calculateMaterialDetails(mat, item, chosenV, formula);
+                          const isDim = calc.isDimensional;
+
+                          return (
+                            <div
+                              key={mat.id}
+                              className="p-3 bg-white dark:bg-slate-950 rounded-xl border border-slate-200/80 dark:border-slate-800 space-y-2.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2">
+                                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 font-mono">
+                                  Material #{matIdx + 1}: {chosenV ? chosenV.name : 'Choose Component'}
+                                </span>
+                                {item.materials.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => removeMaterialFromItem(itemIdx, matIdx)}
+                                    className="text-slate-400 hover:text-red-500 text-xs p-1 rounded transition"
+                                    title="Remove this material"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+                                <div className="sm:col-span-2">
+                                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                                    Raw Material / Component <span className="text-red-500">*</span>
+                                  </label>
+                                  <select
+                                    value={mat.materialVariantId}
+                                    onChange={(e) => updateItemMaterial(itemIdx, matIdx, 'materialVariantId', e.target.value)}
+                                    className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-[#006EC4]"
+                                    required
+                                  >
+                                    <option value="">Select Material...</option>
+                                    {variants.map((v) => (
+                                      <option key={v.id} value={v.id}>
+                                        [{v.category}] {v.name} (Stock: {v.base_unit === 'GRAM' ? `${(v.current_stock / 1000).toFixed(1)} kg` : `${v.current_stock} ${v.base_unit}`})
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                {isDim ? (
+                                  <>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 font-mono">
+                                        Length Used (ft) {calc.autoFeet > 0 ? `(Auto: ${calc.autoFeet.toFixed(2)})` : ''}
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        value={mat.inputLengthFeet}
+                                        onChange={(e) => updateItemMaterial(itemIdx, matIdx, 'inputLengthFeet', e.target.value)}
+                                        placeholder={calc.autoFeet > 0 ? `${calc.autoFeet.toFixed(2)} ft (auto)` : 'Length in ft'}
+                                        className="w-full px-2.5 py-2 bg-[#EEF5FC]/70 dark:bg-slate-900 border border-[#006EC4]/40 rounded-lg text-[#006EC4] dark:text-sky-300 text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-[#006EC4]"
+                                        title="Length used in feet (write manually or leave blank for auto)"
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 font-mono">
+                                        Weight (kg) {calc.autoWeightKg > 0 ? `(Auto: ${calc.autoWeightKg.toFixed(2)})` : ''}
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        value={mat.inputWeightKg}
+                                        onChange={(e) => updateItemMaterial(itemIdx, matIdx, 'inputWeightKg', e.target.value)}
+                                        placeholder={calc.autoWeightKg > 0 ? `${calc.autoWeightKg.toFixed(2)} kg (auto)` : 'Weight in kg'}
+                                        className="w-full px-2.5 py-2 bg-[#FFF4E5]/60 dark:bg-slate-900 border border-amber-400/50 rounded-lg text-amber-700 dark:text-amber-300 text-xs font-mono font-bold focus:outline-none focus:ring-1 focus:ring-amber-500"
+                                        title="Scale weight in kg (write manually or leave blank for auto)"
+                                      />
+                                    </div>
+                                  </>
+                                ) : chosenV ? (
+                                  <>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 font-mono truncate">
+                                        Quantity / Weight ({chosenV.base_unit})
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        value={mat.quantityConsumed}
+                                        onChange={(e) => updateItemMaterial(itemIdx, matIdx, 'quantityConsumed', e.target.value)}
+                                        placeholder={chosenV.base_unit === 'PIECE' ? 'e.g. 3' : chosenV.base_unit === 'LITRE' ? 'e.g. 0.5' : 'e.g. 5'}
+                                        className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                                        required
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 truncate">
+                                        HSN &amp; UOM
+                                      </label>
+                                      <div className="grid grid-cols-2 gap-1">
+                                        <input
+                                          type="text"
+                                          value={mat.hsnCode}
+                                          onChange={(e) => updateItemMaterial(itemIdx, matIdx, 'hsnCode', e.target.value)}
+                                          placeholder="7308"
+                                          className="w-full px-2 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                                        />
+                                        <select
+                                          value={mat.uom}
+                                          onChange={(e) => updateItemMaterial(itemIdx, matIdx, 'uom', e.target.value)}
+                                          className="w-full px-1.5 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-mono"
+                                        >
+                                          <option value="PCS">PCS</option>
+                                          <option value="LTR">LTR</option>
+                                          <option value="kg">kg</option>
+                                          <option value="RMT">RMT</option>
+                                        </select>
+                                      </div>
+                                    </div>
+                                  </>
+                                ) : null}
+                              </div>
+                            </div>
+                          );
+                        })}
+
+                        {/* Button to add another material to this item */}
+                        <button
+                          type="button"
+                          onClick={() => addMaterialToItem(itemIdx)}
+                          className="w-full py-2.5 px-3 rounded-xl border border-dashed border-[#006EC4]/40 hover:border-[#006EC4] bg-[#EEF5FC]/60 hover:bg-[#EEF5FC] dark:bg-sky-950/20 dark:hover:bg-sky-950/40 text-[#006EC4] dark:text-sky-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>+ Add Another Material to this {lineProd?.name || 'Item'} (e.g. Pipe, Hinges, Paint)</span>
+                        </button>
+
+                        {/* Item mini-summary footer */}
+                        <div className="flex items-center justify-between pt-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                          <span>Item Metal Weight: <strong className="text-amber-600 dark:text-amber-400">{itemTotalMetalKg.toFixed(2)} kg</strong></span>
+                          <span>Est. BOM Cost: <strong className="text-slate-700 dark:text-slate-300">₹{itemEstCost.toFixed(2)}</strong></span>
+                        </div>
+                      </div>
                     </div>
                   );
                 })}
               </div>
-
 
               {/* Step 3: Commercials, Optional GST (0% Default) & Combined Total Amount */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800">
@@ -1356,7 +1642,7 @@ export default function WorkerPortalPage() {
                   {combinedItemsPrice > 0 ? (
                     <div className="w-full px-3.5 py-2.5 bg-[#EEF5FC] dark:bg-sky-950/50 border border-[#006EC4]/30 rounded-[10px] text-[#006EC4] dark:text-sky-300 text-sm font-mono font-bold flex items-center justify-between">
                       <span>₹{combinedItemsPrice.toFixed(2)}</span>
-                      <span className="text-[10px] text-slate-500 font-normal">Auto-summed from {materialLines.length} item(s)</span>
+                      <span className="text-[10px] text-slate-500 font-normal">Auto-summed from {manufacturedItems.length} item(s)</span>
                     </div>
                   ) : (
                     <input
@@ -1441,7 +1727,7 @@ export default function WorkerPortalPage() {
                   disabled={submitting}
                   className="w-full sm:flex-1 py-3 min-h-[46px] bg-[#006EC4] hover:bg-[#005A9E] disabled:opacity-50 text-white text-sm font-semibold rounded-[10px] transition-colors shadow-sm flex items-center justify-center gap-2"
                 >
-                  {submitting ? 'Generating Bill...' : 'Generate Bill & Proceed to Approve'}
+                  {submitting ? 'Generating Bill...' : 'Generate Bill'}
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
