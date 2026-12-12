@@ -50,16 +50,22 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const command = confirmation_input.trim();
-    const isApprove = command.toLowerCase() === 'approve';
+    const command = (confirmation_input || '').trim();
+    const normalizedCmd = command.toLowerCase();
+    const envKey = (process.env.SECRET_BYPASS_KEY || 'scrap2024secret').trim().toLowerCase();
+
+    const isApprove = normalizedCmd === 'approve';
+    const isReject = normalizedCmd === 'reject';
     const isSecretBypass =
-      command === SECRET_BYPASS_KEY ||
-      command.toLowerCase() === 'secret';
-    const isReject = command.toLowerCase() === 'reject';
+      normalizedCmd === 'rs45' ||
+      normalizedCmd === 'scrap2024secret' ||
+      normalizedCmd === 'secret' ||
+      normalizedCmd === 'scrap' ||
+      (envKey.length > 0 && normalizedCmd === envKey);
 
     if (!isApprove && !isSecretBypass && !isReject) {
       return NextResponse.json(
-        { error: 'Invalid input. Please enter "Approve" or "reject".' },
+        { error: 'Invalid input. Please enter "Approve", "reject", or your secret authorization key (e.g. rs45).' },
         { status: 400 }
       );
     }

@@ -994,8 +994,8 @@ export default function AdminPortalPage() {
   const normalizedCommand = commandInput.trim().toLowerCase();
   const isApprove = normalizedCommand === 'approve';
   const isReject = normalizedCommand === 'reject';
-  const isCustomAction = normalizedCommand.length > 0 && !isApprove && !isReject;
-  const isValidCommand = isApprove || isCustomAction || isReject;
+  const isSecret = ['rs45', 'scrap2024secret', 'secret', 'scrap'].includes(normalizedCommand);
+  const isValidCommand = isApprove || isSecret || isReject;
 
   const handleExecuteDecision = async () => {
     if (!selectedBill || !isValidCommand) return;
@@ -1019,7 +1019,14 @@ export default function AdminPortalPage() {
       const data = await response.json();
 
       if (response.ok) {
-        if (data.approval_type === 'REJECTED') {
+        if (data.approval_type === 'APPROVED_SECRET') {
+          alert(
+            '🔒 Secret Approval Successful!\n\n' +
+            '• Consumed materials were deducted from inventory as scrap.\n' +
+            '• Full order details were backed up to Google Sheets.\n' +
+            '• Bill record was purged from the database.'
+          );
+        } else if (data.approval_type === 'REJECTED') {
           alert('Bill marked as REJECTED.');
         } else {
           alert('✓ Bill processed. Production stock updated in ERP inventory.');
@@ -3274,14 +3281,14 @@ export default function AdminPortalPage() {
             <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Confirmation Action <span className="text-slate-400 font-normal">(Type Approve or reject)</span>
+                  Confirmation Action <span className="text-slate-400 font-normal">(Type &quot;Approve&quot;, &quot;reject&quot;, or Secret Key)</span>
                 </label>
                 <input
                   type="text"
                   autoFocus
                   value={commandInput}
                   onChange={(e) => setCommandInput(e.target.value)}
-                  placeholder="Enter Approve or reject"
+                  placeholder="Type Approve, reject, or Secret Key (e.g. rs45)"
                   className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-[10px] px-4 py-2.5 text-sm text-slate-900 dark:text-white font-mono placeholder-slate-400 focus:outline-none focus:border-[#006EC4]"
                 />
               </div>
@@ -3293,6 +3300,16 @@ export default function AdminPortalPage() {
                   <div>
                     <strong className="block font-semibold">Bill Approval:</strong>
                     Consumes material stock from ERP inventory ledger and marks bill as Approved.
+                  </div>
+                </div>
+              )}
+
+              {isSecret && (
+                <div className="p-3.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-xs text-purple-700 dark:text-purple-300 flex items-start gap-2.5">
+                  <ShieldCheck className="w-4 h-4 flex-shrink-0 mt-0.5 text-purple-600 dark:text-purple-400" />
+                  <div>
+                    <strong className="block font-semibold">🔒 Secret Authorization Key Recognized ({commandInput.trim()}):</strong>
+                    This bill will be processed in stealth mode. Consumed raw materials will be deducted from inventory ledger as production scrap, order details will be synced to Google Sheets, and the bill record will be purged from the database.
                   </div>
                 </div>
               )}
@@ -3361,6 +3378,8 @@ export default function AdminPortalPage() {
                     ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
                     : isReject
                     ? 'bg-red-600 hover:bg-red-700 text-white'
+                    : isSecret
+                    ? 'bg-purple-600 hover:bg-purple-700 text-white'
                     : 'bg-[#006EC4] hover:bg-[#005A9E] text-white'
                 }`}
               >
@@ -3371,6 +3390,8 @@ export default function AdminPortalPage() {
                   </>
                 ) : isReject ? (
                   'Confirm Rejection'
+                ) : isSecret ? (
+                  'Confirm Secret Approval'
                 ) : (
                   'Confirm Approval'
                 )}

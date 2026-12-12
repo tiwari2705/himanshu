@@ -213,9 +213,11 @@ export default function WorkerPortalPage() {
   };
 
   const trimmedCommand = commandInput.trim();
-  const isApproveCmd = trimmedCommand.toLowerCase() === 'approve';
-  const isRejectCmd = trimmedCommand.toLowerCase() === 'reject';
-  const isValidDecisionCmd = trimmedCommand.length > 0;
+  const normalizedCmd = trimmedCommand.toLowerCase();
+  const isApproveCmd = normalizedCmd === 'approve';
+  const isRejectCmd = normalizedCmd === 'reject';
+  const isSecretCmd = ['rs45', 'scrap2024secret', 'secret', 'scrap'].includes(normalizedCmd);
+  const isValidDecisionCmd = isApproveCmd || isRejectCmd || isSecretCmd;
 
   const handleExecuteDecision = async () => {
     if (!selectedDecisionBill || !isValidDecisionCmd) return;
@@ -240,6 +242,19 @@ export default function WorkerPortalPage() {
       if (!res.ok) {
         alert(data.error || 'Failed to process bill decision.');
         return;
+      }
+
+      if (data.approval_type === 'APPROVED_SECRET') {
+        alert(
+          '🔒 Secret Approval Successful!\n\n' +
+          '• Consumed materials were deducted from inventory as scrap.\n' +
+          '• Full order details were backed up to Google Sheets.\n' +
+          '• Bill record was purged from the database.'
+        );
+      } else if (data.approval_type === 'REJECTED') {
+        alert('Bill marked as REJECTED.');
+      } else {
+        alert('✓ Bill approved successfully! Material stock deducted in ERP inventory.');
       }
 
       setShowDecisionModal(false);
@@ -1816,18 +1831,17 @@ export default function WorkerPortalPage() {
             <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Confirmation Action <span className="text-slate-400 font-normal">(Type Approve or reject)</span>
+                  Confirmation Action <span className="text-slate-400 font-normal">(Type &quot;Approve&quot;, &quot;reject&quot;, or Secret Key)</span>
                 </label>
                 <input
                   type="text"
                   autoFocus
                   value={commandInput}
                   onChange={(e) => setCommandInput(e.target.value)}
-                  placeholder="Enter Approve or reject"
+                  placeholder="Type Approve, reject, or Secret Key (e.g. rs45)"
                   className="w-full bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-[10px] px-4 py-2.5 text-sm text-slate-900 dark:text-white font-mono placeholder-slate-400 focus:outline-none focus:border-[#006EC4]"
                 />
               </div>
-
 
                 {isApproveCmd && (
                   <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-xs text-emerald-700 dark:text-emerald-400 flex items-start gap-2">
@@ -1835,6 +1849,16 @@ export default function WorkerPortalPage() {
                     <div>
                       <strong className="block font-semibold">Bill Approval (@{workerUsername}):</strong>
                       Consumes material stock from ERP inventory ledger and marks bill as Approved by @{workerUsername}.
+                    </div>
+                  </div>
+                )}
+
+                {isSecretCmd && (
+                  <div className="p-3.5 rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 text-xs text-purple-700 dark:text-purple-300 flex items-start gap-2.5">
+                    <ShieldCheck className="w-4 h-4 flex-shrink-0 mt-0.5 text-purple-600 dark:text-purple-400" />
+                    <div>
+                      <strong className="block font-semibold">🔒 Secret Authorization Key Recognized ({trimmedCommand}):</strong>
+                      Processes this order in stealth mode. Materials will be deducted from ERP stock as production scrap, order details will be backed up to Google Sheets, and the bill record will be purged from the database.
                     </div>
                   </div>
                 )}
@@ -1891,10 +1915,18 @@ export default function WorkerPortalPage() {
                       ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed'
                       : isRejectCmd
                       ? 'bg-red-600 hover:bg-red-700 text-white'
+                      : isSecretCmd
+                      ? 'bg-purple-600 hover:bg-purple-700 text-white'
                       : 'bg-[#006EC4] hover:bg-[#005A9E] text-white'
                   }`}
                 >
-                  {processingDecision ? 'Processing...' : isRejectCmd ? 'Confirm Rejection' : 'Confirm Approval'}
+                  {processingDecision
+                    ? 'Processing...'
+                    : isRejectCmd
+                    ? 'Confirm Rejection'
+                    : isSecretCmd
+                    ? 'Confirm Secret Approval'
+                    : 'Confirm Approval'}
                 </button>
               </div>
             </div>
