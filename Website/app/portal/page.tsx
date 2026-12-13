@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Package,
@@ -157,6 +157,18 @@ export default function WorkerPortalPage() {
   const [bills, setBills] = useState<Bill[]>([]);
   const [loading, setLoading] = useState(true);
   const [isDarkMode, setIsDarkMode] = useState(false);
+
+  // Tab content scroll ref for auto-scrolling
+  const portalContentRef = useRef<HTMLDivElement>(null);
+
+  const handleTabChange = (tab: 'dashboard' | 'generate') => {
+    setActiveTab(tab);
+    setTimeout(() => {
+      if (portalContentRef.current) {
+        portalContentRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 60);
+  };
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -846,7 +858,7 @@ export default function WorkerPortalPage() {
       setShowNewProductBox(false);
       setManufacturedItems([createDefaultItem(products[0]?.id || '', variants[0]?.id || '')]);
       await Promise.all([loadCatalog(), loadBills()]);
-      setActiveTab('dashboard');
+      handleTabChange('dashboard');
     } catch (err: any) {
       setFormError(err.message || 'Network error occurred');
     } finally {
@@ -907,7 +919,7 @@ export default function WorkerPortalPage() {
           <nav className="space-y-1.5">
             <button
               type="button"
-              onClick={() => setActiveTab('dashboard')}
+              onClick={() => handleTabChange('dashboard')}
               className={`w-full relative flex items-center justify-between px-3.5 py-3 rounded-xl text-sm transition-all ${
                 activeTab === 'dashboard'
                   ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
@@ -934,7 +946,7 @@ export default function WorkerPortalPage() {
 
             <button
               type="button"
-              onClick={() => setActiveTab('generate')}
+              onClick={() => handleTabChange('generate')}
               className={`w-full relative flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm transition-all ${
                 activeTab === 'generate'
                   ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
@@ -1005,10 +1017,10 @@ export default function WorkerPortalPage() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {/* Quick + Create Bill button for Mobile */}
+              {/* Quick Create Bill button for Mobile */}
               <button
                 type="button"
-                onClick={() => setActiveTab('generate')}
+                onClick={() => handleTabChange('generate')}
                 className={`lg:hidden px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 ${
                   activeTab === 'generate'
                     ? 'bg-[#005A9E] text-white ring-2 ring-[#006EC4]/50'
@@ -1017,8 +1029,8 @@ export default function WorkerPortalPage() {
                 title="Create Bill"
               >
                 <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                <span className="hidden xs:inline sm:inline">+ Create Bill</span>
-                <span className="xs:hidden sm:hidden">+ Bill</span>
+                <span className="hidden xs:inline sm:inline">Create Bill</span>
+                <span className="xs:hidden sm:hidden">Bill</span>
               </button>
 
               <button
@@ -1080,6 +1092,8 @@ export default function WorkerPortalPage() {
                 </div>
               </div>
 
+              {/* Tab Content Destination Anchor */}
+              <div ref={portalContentRef} className="scroll-mt-24 sm:scroll-mt-20" />
 
             {/* Bills List */}
             <div className="bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-ims-card overflow-hidden">
@@ -1091,11 +1105,11 @@ export default function WorkerPortalPage() {
                   </p>
                 </div>
                 <button
-                  onClick={() => setActiveTab('generate')}
+                  onClick={() => handleTabChange('generate')}
                   className="w-full sm:w-auto justify-center px-4 py-2.5 sm:py-2 bg-[#006EC4] hover:bg-[#005A9E] text-white text-xs font-medium rounded-[10px] flex items-center gap-1.5 shadow-sm transition"
                 >
                   <Plus className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-                  <span>+ Generate Bill</span>
+                  <span>Generate Bill</span>
                 </button>
               </div>
 
@@ -1108,7 +1122,7 @@ export default function WorkerPortalPage() {
                   </div>
                   <p className="text-sm font-bold text-slate-900 dark:text-white">Nothing found.</p>
                   <p className="text-xs text-slate-400 mt-1">
-                    Click &quot;+ Generate Bill&quot; to submit a new manufacturing order.
+                    Click &quot;Generate Bill&quot; to submit a new manufacturing order.
                   </p>
                 </div>
               ) : (
@@ -1228,7 +1242,7 @@ export default function WorkerPortalPage() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setActiveTab('dashboard')}
+                    onClick={() => handleTabChange('dashboard')}
                     className="text-xs px-3.5 py-1.5 rounded-[10px] bg-white dark:bg-slate-800 hover:bg-slate-50 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-medium transition"
                   >
                     ← Back to Dashboard
@@ -1370,7 +1384,7 @@ export default function WorkerPortalPage() {
                     className="w-full sm:w-auto justify-center text-xs px-3.5 py-2 rounded-[10px] bg-[#006EC4] hover:bg-[#005A9E] text-white font-medium flex items-center gap-1.5 transition shadow-sm"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>+ Add Another Item Built</span>
+                    <span>Add Another Item Built</span>
                   </button>
                 </div>
 
@@ -1440,7 +1454,7 @@ export default function WorkerPortalPage() {
                               </option>
                             ))}
                             <option value="DIRECT">Direct Item (Hardware / Paint / Other)</option>
-                            <option value="OTHER">Other / + Add New Product...</option>
+                            <option value="OTHER">Other / Add New Product...</option>
                           </select>
                         </div>
 
@@ -1650,7 +1664,7 @@ export default function WorkerPortalPage() {
                           className="w-full py-2.5 px-3 rounded-xl border border-dashed border-[#006EC4]/40 hover:border-[#006EC4] bg-[#EEF5FC]/60 hover:bg-[#EEF5FC] dark:bg-sky-950/20 dark:hover:bg-sky-950/40 text-[#006EC4] dark:text-sky-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
                         >
                           <Plus className="w-3.5 h-3.5" />
-                          <span>+ Add Another Material to this {lineProd?.name || 'Item'} (e.g. Pipe, Hinges, Paint)</span>
+                          <span>Add Another Material to this {lineProd?.name || 'Item'} (e.g. Pipe, Hinges, Paint)</span>
                         </button>
 
                         {/* Item mini-summary footer */}
@@ -1740,7 +1754,7 @@ export default function WorkerPortalPage() {
               <div className="flex flex-col-reverse sm:flex-row gap-2.5 sm:gap-3 pt-5">
                 <button
                   type="button"
-                  onClick={() => setActiveTab('dashboard')}
+                  onClick={() => handleTabChange('dashboard')}
                   className="w-full sm:w-auto px-5 py-3 min-h-[46px] bg-white dark:bg-slate-800 hover:bg-slate-50 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-sm font-medium rounded-[10px] transition-colors"
                 >
                   Cancel
@@ -1954,7 +1968,7 @@ export default function WorkerPortalPage() {
           <div className="grid grid-cols-2 gap-2 p-2 max-w-md mx-auto">
             <button
               type="button"
-              onClick={() => setActiveTab('dashboard')}
+              onClick={() => handleTabChange('dashboard')}
               className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-semibold transition ${
                 activeTab === 'dashboard'
                   ? 'bg-[#006EC4] text-white shadow-sm'
@@ -1966,7 +1980,7 @@ export default function WorkerPortalPage() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('generate')}
+              onClick={() => handleTabChange('generate')}
               className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-semibold transition ${
                 activeTab === 'generate'
                   ? 'bg-[#006EC4] text-white shadow-sm'
@@ -1974,7 +1988,7 @@ export default function WorkerPortalPage() {
               }`}
             >
               <Plus className="w-4 h-4" />
-              <span>+ Create Bill</span>
+              <span>Create Bill</span>
             </button>
           </div>
         </nav>
