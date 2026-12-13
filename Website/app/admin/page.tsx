@@ -1575,10 +1575,26 @@ export default function AdminPortalPage() {
             </div>
 
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              {/* Quick + Generate Bill button for Mobile & Tablet */}
+              <button
+                type="button"
+                onClick={() => setActiveTab('generate')}
+                className={`lg:hidden px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 ${
+                  activeTab === 'generate'
+                    ? 'bg-[#005A9E] text-white ring-2 ring-[#006EC4]/50'
+                    : 'bg-[#006EC4] hover:bg-[#005A9E] text-white'
+                }`}
+                title="Generate New Bill"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span className="hidden xs:inline sm:inline">+ Generate Bill</span>
+                <span className="xs:hidden sm:hidden">+ Bill</span>
+              </button>
+
               <button
                 onClick={loadAllData}
                 disabled={refreshing}
-                className="px-3 py-2 rounded-xl bg-white dark:bg-[#152036] hover:border-[#006EC4] text-slate-600 dark:text-slate-300 transition border border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-xs font-medium shadow-sm"
+                className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-white dark:bg-[#152036] hover:border-[#006EC4] text-slate-600 dark:text-slate-300 transition border border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-xs font-medium shadow-sm"
                 title="Refresh all metrics"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-[#006EC4]' : ''}`} />
@@ -1614,30 +1630,89 @@ export default function AdminPortalPage() {
             </div>
           </div>
 
-          <div className="hidden sm:flex lg:hidden max-w-7xl mx-auto px-4 sm:px-6 gap-1.5 overflow-x-auto pb-2 scrollbar-none">
-            <button onClick={() => setActiveTab('generate')} className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${activeTab === 'generate' ? 'bg-[#006EC4] text-white' : 'bg-[#EEF5FC] dark:bg-sky-950/60 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/25'}`}>
-              + Generate Bill
+          {/* Mobile & Tablet Horizontal Scrollable Tab Bar (Visible on all screens below lg) */}
+          <div className="flex lg:hidden max-w-7xl mx-auto px-3 sm:px-6 gap-1.5 overflow-x-auto py-2 scrollbar-none border-t border-slate-200/60 dark:border-slate-800/60 bg-white/50 dark:bg-slate-900/40">
+            <button
+              onClick={() => setActiveTab('generate')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition ${
+                activeTab === 'generate'
+                  ? 'bg-[#006EC4] text-white shadow-sm'
+                  : 'bg-[#EEF5FC] dark:bg-sky-950/60 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/25'
+              }`}
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>+ Generate Bill</span>
             </button>
-            <button onClick={() => setActiveTab('queue')} className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${activeTab === 'queue' ? 'bg-[#006EC4] text-white' : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'}`}>
-              Approval Queue ({pendingBills.length})
+            <button
+              onClick={() => setActiveTab('queue')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition ${
+                activeTab === 'queue'
+                  ? 'bg-[#006EC4] text-white shadow-sm'
+                  : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              <span>Approval Queue</span>
+              {pendingBills.length > 0 && (
+                <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${activeTab === 'queue' ? 'bg-white text-[#006EC4]' : 'bg-[#006EC4] text-white'}`}>
+                  {pendingBills.length}
+                </span>
+              )}
             </button>
-            <button onClick={() => setActiveTab('inventory')} className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${activeTab === 'inventory' ? 'bg-[#006EC4] text-white' : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'}`}>
+            <button
+              onClick={() => setActiveTab('inventory')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+                activeTab === 'inventory'
+                  ? 'bg-[#006EC4] text-white shadow-sm'
+                  : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+              }`}
+            >
               ERP Inventory &amp; Ledger
             </button>
-            <button onClick={() => setActiveTab('history')} className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${activeTab === 'history' ? 'bg-[#006EC4] text-white' : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'}`}>
+            <button
+              onClick={() => setActiveTab('history')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+                activeTab === 'history'
+                  ? 'bg-[#006EC4] text-white shadow-sm'
+                  : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+              }`}
+            >
               Production Bills
             </button>
-            <button onClick={() => setActiveTab('workers')} className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${activeTab === 'workers' ? 'bg-[#006EC4] text-white' : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'}`}>
+            <button
+              onClick={() => setActiveTab('scrap')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+                activeTab === 'scrap'
+                  ? 'bg-[#006EC4] text-white shadow-sm'
+                  : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              Workshop Scrap
+            </button>
+            <button
+              onClick={() => setActiveTab('workers')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+                activeTab === 'workers'
+                  ? 'bg-[#006EC4] text-white shadow-sm'
+                  : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+              }`}
+            >
               Workers ({workers.length})
             </button>
-            <button onClick={() => setActiveTab('masters')} className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap ${activeTab === 'masters' ? 'bg-[#006EC4] text-white' : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'}`}>
+            <button
+              onClick={() => setActiveTab('masters')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+                activeTab === 'masters'
+                  ? 'bg-[#006EC4] text-white shadow-sm'
+                  : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+              }`}
+            >
               BOM &amp; Masters
             </button>
           </div>
         </header>
 
         {/* Main Content Area */}
-        <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 sm:pb-8 space-y-5 sm:space-y-6">
+        <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 pb-28 sm:pb-8 space-y-5 sm:space-y-6">
 
         {/* Executive KPI Overview Cards — Figma PNG 5 Summary Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -2484,7 +2559,7 @@ export default function AdminPortalPage() {
 
               {/* Step 2: Manufactured Items & Component Materials Used (Multi-Material BOM) */}
               <div className="space-y-4 mb-5">
-                <div className="flex items-start sm:items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
                   <div>
                     <label className="text-xs font-bold uppercase text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                       <Layers className="w-4 h-4 text-[#006EC4]" />
@@ -2497,7 +2572,7 @@ export default function AdminPortalPage() {
                   <button
                     type="button"
                     onClick={addManufacturedItemAdmin}
-                    className="shrink-0 text-xs px-3.5 py-2 rounded-[10px] bg-[#006EC4] hover:bg-[#005A9E] text-white font-medium flex items-center gap-1.5 transition shadow-sm"
+                    className="w-full sm:w-auto justify-center text-xs px-3.5 py-2 rounded-[10px] bg-[#006EC4] hover:bg-[#005A9E] text-white font-medium flex items-center gap-1.5 transition shadow-sm"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>+ Add Another Item Built</span>
@@ -3808,6 +3883,18 @@ export default function AdminPortalPage() {
         <div className="grid grid-cols-6 gap-0.5 p-1">
           <button
             type="button"
+            onClick={() => setActiveTab('generate')}
+            className={`flex flex-col items-center justify-center py-1.5 rounded-lg text-[10px] font-bold transition ${
+              activeTab === 'generate'
+                ? 'bg-[#006EC4] text-white shadow-sm'
+                : 'text-[#006EC4] dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/40'
+            }`}
+          >
+            <Plus className="w-4 h-4 mb-0.5 stroke-[2.5]" />
+            <span>+ Bill</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('queue')}
             className={`flex flex-col items-center justify-center py-1.5 rounded-lg text-[10px] font-semibold transition relative ${
               activeTab === 'queue' ? 'bg-[#006EC4] text-white' : 'text-slate-500 dark:text-slate-400'
@@ -3848,16 +3935,6 @@ export default function AdminPortalPage() {
           >
             <TrendingUp className="w-4 h-4 mb-0.5" />
             <span>Scrap</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('workers')}
-            className={`flex flex-col items-center justify-center py-1.5 rounded-lg text-[10px] font-semibold transition ${
-              activeTab === 'workers' ? 'bg-[#006EC4] text-white' : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <UserCheck className="w-4 h-4 mb-0.5" />
-            <span>Workers</span>
           </button>
           <button
             type="button"

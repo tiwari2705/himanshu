@@ -1005,6 +1005,22 @@ export default function WorkerPortalPage() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {/* Quick + Create Bill button for Mobile */}
+              <button
+                type="button"
+                onClick={() => setActiveTab('generate')}
+                className={`lg:hidden px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition active:scale-95 ${
+                  activeTab === 'generate'
+                    ? 'bg-[#005A9E] text-white ring-2 ring-[#006EC4]/50'
+                    : 'bg-[#006EC4] hover:bg-[#005A9E] text-white'
+                }`}
+                title="Create Bill"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span className="hidden xs:inline sm:inline">+ Create Bill</span>
+                <span className="xs:hidden sm:hidden">+ Bill</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => toggleTheme(!isDarkMode)}
@@ -1035,7 +1051,7 @@ export default function WorkerPortalPage() {
           </div>
         </header>
 
-        <main className="max-w-7xl w-full mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-6 flex-1">
+        <main className="max-w-7xl w-full mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-6 pb-28 sm:pb-8 flex-1">
           {activeTab === 'dashboard' && (
             <div className="space-y-4 sm:space-y-6">
               <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
@@ -1338,7 +1354,7 @@ export default function WorkerPortalPage() {
 
               {/* Step 2: Manufactured Items & Component Materials Used (Multi-Material BOM) */}
               <div className="space-y-4 mb-5">
-                <div className="flex items-start sm:items-center justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
                   <div>
                     <label className="text-xs font-bold uppercase text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                       <Layers className="w-4 h-4 text-[#006EC4]" />
@@ -1351,7 +1367,7 @@ export default function WorkerPortalPage() {
                   <button
                     type="button"
                     onClick={addManufacturedItem}
-                    className="shrink-0 text-xs px-3.5 py-2 rounded-[10px] bg-[#006EC4] hover:bg-[#005A9E] text-white font-medium flex items-center gap-1.5 transition shadow-sm"
+                    className="w-full sm:w-auto justify-center text-xs px-3.5 py-2 rounded-[10px] bg-[#006EC4] hover:bg-[#005A9E] text-white font-medium flex items-center gap-1.5 transition shadow-sm"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>+ Add Another Item Built</span>
