@@ -157,6 +157,7 @@ interface Bill {
   decided_by_username: string | null;
   decided_at: string | null;
   created_at: string;
+  invoice_details?: any;
   items?: BillItem[];
 }
 
@@ -254,7 +255,7 @@ const DEFAULT_TRANSPORT_MODES = ['Intra', 'By Road', 'Self'];
 export default function AdminPortalPage() {
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [activeTab, setActiveTab] = useState<'queue' | 'inventory' | 'history' | 'scrap' | 'workers' | 'masters' | 'generate'>('queue');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'queue' | 'inventory' | 'history' | 'scrap' | 'workers' | 'masters' | 'generate'>('dashboard');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(false);
@@ -262,7 +263,7 @@ export default function AdminPortalPage() {
   // Tab content scroll ref to smoothly auto-scroll below common cards
   const tabContentRef = useRef<HTMLDivElement>(null);
 
-  const handleTabChange = (tab: 'queue' | 'inventory' | 'history' | 'scrap' | 'workers' | 'masters' | 'generate') => {
+  const handleTabChange = (tab: 'dashboard' | 'queue' | 'inventory' | 'history' | 'scrap' | 'workers' | 'masters' | 'generate') => {
     setActiveTab(tab);
     setTimeout(() => {
       if (tabContentRef.current) {
@@ -294,6 +295,8 @@ export default function AdminPortalPage() {
 
   const [sellingPrice, setSellingPrice] = useState('');
   const [gstRate, setGstRate] = useState('0');
+  const [cashAmount, setCashAmount] = useState('');
+  const [onlineAmount, setOnlineAmount] = useState('');
   const [manufacturedItems, setManufacturedItems] = useState<ManufacturedItemState[]>([
     createDefaultItemAdmin('', ''),
   ]);
@@ -721,6 +724,12 @@ export default function AdminPortalPage() {
     numericGstRate
   );
 
+  const cashVal = parseFloat(cashAmount) || 0;
+  const onlineVal = parseFloat(onlineAmount) || 0;
+  const totalPaid = cashVal + onlineVal;
+  const balanceDue = Math.max(0, finalTotalInr - totalPaid);
+  const changeReturn = totalPaid > finalTotalInr ? totalPaid - finalTotalInr : 0;
+
   const handlePreviewDraftInvoiceAdmin = () => {
     const draftItems: any[] = [];
 
@@ -785,6 +794,10 @@ export default function AdminPortalPage() {
         vehicle_number: vehicleNumber.trim() || '-',
         place_of_supply: placeOfSupply.trim() || partyAddress.trim() || partyState,
         narration: narration.trim(),
+        cash_amount: cashVal,
+        online_amount: onlineVal,
+        total_paid: totalPaid,
+        balance_due: balanceDue,
       },
       items: draftItems,
     };
@@ -881,6 +894,10 @@ export default function AdminPortalPage() {
           vehicle_number: vehicleNumber.trim(),
           place_of_supply: placeOfSupply.trim() || partyAddress.trim() || partyState,
           narration: narration.trim(),
+          cash_amount: cashVal,
+          online_amount: onlineVal,
+          total_paid: totalPaid,
+          balance_due: balanceDue,
         },
         items: flatItems,
       };
@@ -904,6 +921,8 @@ export default function AdminPortalPage() {
       setPlaceOfSupply('');
       setNarration('');
       setSellingPrice('');
+      setCashAmount('');
+      setOnlineAmount('');
       setNewProductName('');
       setShowNewProductBox(false);
       setManufacturedItems([createDefaultItemAdmin(products[0]?.id || '', inventory[0]?.id || '')]);
@@ -1465,6 +1484,21 @@ export default function AdminPortalPage() {
 
           <nav className="space-y-1.5">
             <button
+              onClick={() => handleTabChange('dashboard')}
+              className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
+                activeTab === 'dashboard'
+                  ? 'bg-[#006EC4] text-white font-semibold shadow-sm'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
+              }`}
+            >
+              {activeTab === 'dashboard' && (
+                <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-white" />
+              )}
+              <LayoutGrid className="w-4 h-4 shrink-0" />
+              <span>Dashboard Overview</span>
+            </button>
+
+            <button
               onClick={() => handleTabChange('generate')}
               className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
                 activeTab === 'generate'
@@ -1491,7 +1525,7 @@ export default function AdminPortalPage() {
                 <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#006EC4] dark:bg-sky-400" />
               )}
               <span className="flex items-center gap-2.5">
-                <LayoutGrid className="w-4 h-4 shrink-0" />
+                <Clock className="w-4 h-4 shrink-0" />
                 <span>Approval Queue</span>
               </span>
               {pendingBills.length > 0 && (
@@ -1682,6 +1716,17 @@ export default function AdminPortalPage() {
           {/* Mobile & Tablet Horizontal Scrollable Tab Bar (Visible on all screens below lg) */}
           <div className="flex lg:hidden max-w-7xl mx-auto px-3 sm:px-6 gap-1.5 overflow-x-auto py-2 scrollbar-none border-t border-slate-200/60 dark:border-slate-800/60 bg-white/50 dark:bg-slate-900/40">
             <button
+              onClick={() => handleTabChange('dashboard')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition ${
+                activeTab === 'dashboard'
+                  ? 'bg-[#006EC4] text-white shadow-sm'
+                  : 'bg-white dark:bg-[#152036] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800'
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>Dashboard</span>
+            </button>
+            <button
               onClick={() => handleTabChange('generate')}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 transition ${
                 activeTab === 'generate'
@@ -1763,80 +1808,213 @@ export default function AdminPortalPage() {
         {/* Main Content Area */}
         <main className="flex-1 max-w-7xl w-full mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 pb-28 sm:pb-8 space-y-5 sm:space-y-6">
 
-        {/* Executive KPI Overview Cards — Figma PNG 5 Summary Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card relative overflow-hidden">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Total Investment &amp; Stock</span>
-              <div className="w-9 h-9 rounded-xl bg-[#FFF4E5] dark:bg-amber-950/70 text-amber-500 flex items-center justify-center">
-                <Box className="w-4 h-4" />
+        {/* Tab Content Destination Anchor */}
+        <div id="tab-content" ref={tabContentRef} className="scroll-mt-24 sm:scroll-mt-20" />
+
+        {/* TAB 0: DASHBOARD & STOCK OVERVIEW */}
+        {activeTab === 'dashboard' && (
+          <div className="space-y-6 animate-in fade-in duration-150">
+            {/* Header banner */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <LayoutGrid className="w-5 h-5 text-[#006EC4]" />
+                  Executive Dashboard &amp; Stock Overview
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Real-time factory metrics, financial summaries, and inventory health.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => handleTabChange('generate')}
+                  className="px-3.5 py-2 rounded-[10px] bg-[#006EC4] hover:bg-[#005A9E] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Generate Bill</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAddStockModal(true)}
+                  className="px-3.5 py-2 rounded-[10px] bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 text-xs font-medium flex items-center gap-1.5 transition"
+                >
+                  <Box className="w-3.5 h-3.5 text-[#006EC4]" />
+                  <span>Add Stock</span>
+                </button>
               </div>
             </div>
-            <div className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              ₹{(stats?.total_investment_inr || stats?.total_inventory_valuation || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-            </div>
-            <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400">
-              <span>{(stats?.total_metal_kg || 0).toFixed(1)} kg Metal Stock</span>
-              {stats && stats.low_stock_count > 0 && (
-                <span className="text-amber-500 font-semibold flex items-center gap-1">
-                  <AlertTriangle className="w-3 h-3" />
-                  {stats.low_stock_count} Low
-                </span>
-              )}
-            </div>
-          </div>
 
-          <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card relative overflow-hidden">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Official DB Revenue</span>
-              <div className="w-9 h-9 rounded-xl bg-[#E6F7FF] dark:bg-sky-950/70 text-[#06B6D4] flex items-center justify-center">
-                <DollarSign className="w-4 h-4" />
+            {/* Executive KPI Overview Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+              <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card relative overflow-hidden">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Total Investment &amp; Stock</span>
+                  <div className="w-9 h-9 rounded-xl bg-[#FFF4E5] dark:bg-amber-950/70 text-amber-500 flex items-center justify-center">
+                    <Box className="w-4 h-4" />
+                  </div>
+                </div>
+                <div className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white font-mono">
+                  ₹{(stats?.total_investment_inr || stats?.total_inventory_valuation || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400">
+                  <span>{(stats?.total_metal_kg || 0).toFixed(1)} kg Metal Stock</span>
+                  {stats && stats.low_stock_count > 0 && (
+                    <span className="text-amber-500 font-semibold flex items-center gap-1">
+                      <AlertTriangle className="w-3 h-3" />
+                      {stats.low_stock_count} Low
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card relative overflow-hidden">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Official DB Revenue</span>
+                  <div className="w-9 h-9 rounded-xl bg-[#E6F7FF] dark:bg-sky-950/70 text-[#06B6D4] flex items-center justify-center">
+                    <DollarSign className="w-4 h-4" />
+                  </div>
+                </div>
+                <div className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white font-mono">
+                  ₹{((stats?.official_total_revenue_inr || 0) + (stats?.scrap_sale_revenue_inr || 0)).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400">
+                  <span>Bills: ₹{(stats?.official_total_revenue_inr || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
+                  <span className="text-amber-500 font-mono font-medium">Scrap: ₹{(stats?.scrap_sale_revenue_inr || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
+                </div>
+              </div>
+
+              <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card relative overflow-hidden">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Today&apos;s Purchases</span>
+                  <div className="w-9 h-9 rounded-xl bg-[#F3EFFE] dark:bg-purple-950/70 text-[#8B5CF6] flex items-center justify-center">
+                    <ArrowDownRight className="w-4 h-4" />
+                  </div>
+                </div>
+                <div className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white font-mono">
+                  ₹{(stats?.today_purchases_inr || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400">
+                  <span>{stats?.today_receipts_count || 0} Stock Receipts Today</span>
+                  <span className="text-emerald-600 dark:text-emerald-400 font-medium">Verified</span>
+                </div>
+              </div>
+
+              <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card relative overflow-hidden">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Pending Review</span>
+                  <div className="w-9 h-9 rounded-xl bg-[#E6F9F0] dark:bg-emerald-950/70 text-emerald-500 flex items-center justify-center">
+                    <Clock className="w-4 h-4" />
+                  </div>
+                </div>
+                <div className="text-xl sm:text-2xl font-bold tracking-tight text-[#006EC4] dark:text-sky-400 font-mono">
+                  {pendingBills.length}
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400">
+                  <span>Awaiting Admin Review</span>
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange('queue')}
+                    className="text-[#006EC4] dark:text-sky-400 font-medium hover:underline"
+                  >
+                    Open Queue →
+                  </button>
+                </div>
               </div>
             </div>
-            <div className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              ₹{((stats?.official_total_revenue_inr || 0) + (stats?.scrap_sale_revenue_inr || 0)).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-            </div>
-            <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400">
-              <span>Bills: ₹{(stats?.official_total_revenue_inr || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
-              <span className="text-amber-500 font-mono font-medium">Scrap: ₹{(stats?.scrap_sale_revenue_inr || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}</span>
-            </div>
-          </div>
 
-          <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card relative overflow-hidden">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Today&apos;s Purchases</span>
-              <div className="w-9 h-9 rounded-xl bg-[#F3EFFE] dark:bg-purple-950/70 text-[#8B5CF6] flex items-center justify-center">
-                <ArrowDownRight className="w-4 h-4" />
+            {/* Warehouse Stock Snapshot & Activity Grid */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <div className="lg:col-span-2 p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+                  <div className="flex items-center gap-2">
+                    <Box className="w-4 h-4 text-[#006EC4]" />
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">Active Warehouse Materials Snapshot</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange('inventory')}
+                    className="text-xs text-[#006EC4] dark:text-sky-400 hover:underline font-semibold flex items-center gap-1"
+                  >
+                    <span>View All Inventory</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {inventory.slice(0, 6).map((item, idx) => {
+                    const isLow = item.base_unit === 'GRAM' ? item.current_stock <= 2000 : item.current_stock <= 5;
+                    const stockStr = item.base_unit === 'GRAM'
+                      ? `${(item.current_stock / 1000).toFixed(1)} kg`
+                      : `${item.current_stock} ${item.base_unit}`;
+
+                    return (
+                      <div key={item.id || idx} className="p-3 bg-[#F8FAFC] dark:bg-slate-900/60 rounded-xl border border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+                        <div className="min-w-0 pr-2">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EEF5FC] dark:bg-sky-950/60 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/20 uppercase">
+                            {item.category}
+                          </span>
+                          <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 mt-1 truncate">{item.material_name}</p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="text-xs font-bold font-mono text-slate-900 dark:text-white">{stockStr}</p>
+                          <span className={`text-[10px] font-medium ${isLow ? 'text-amber-500 font-semibold' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                            {isLow ? 'Low Stock' : 'In Stock'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card flex flex-col justify-between space-y-4">
+                <div>
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+                    <div className="flex items-center gap-2">
+                      <Clock className="w-4 h-4 text-amber-500" />
+                      <h3 className="text-sm font-bold text-slate-900 dark:text-white">Order Queue Status</h3>
+                    </div>
+                    {pendingBills.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 text-white animate-pulse">
+                        {pendingBills.length} Action Needed
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="py-4 text-center">
+                    <div className="text-3xl font-extrabold text-slate-900 dark:text-white font-mono">
+                      {pendingBills.length}
+                    </div>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {pendingBills.length === 0
+                        ? 'All worker bills have been approved and reconciled.'
+                        : 'Bills waiting for verification & inventory deduction.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange('queue')}
+                    className="w-full py-2.5 px-4 rounded-xl bg-[#006EC4] hover:bg-[#005A9E] text-white text-xs font-semibold transition flex items-center justify-center gap-2 shadow-sm"
+                  >
+                    <span>Go to Approval Queue</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleTabChange('history')}
+                    className="w-full py-2 px-4 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium transition flex items-center justify-center gap-2"
+                  >
+                    <span>View Commercial Bills ({allBills.length})</span>
+                  </button>
+                </div>
               </div>
             </div>
-            <div className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              ₹{(stats?.today_purchases_inr || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-            </div>
-            <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400">
-              <span>{stats?.today_receipts_count || 0} Stock Receipts Today</span>
-              <span className="text-emerald-600 dark:text-emerald-400 font-medium">Verified</span>
-            </div>
           </div>
-
-          <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card relative overflow-hidden">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Pending Review</span>
-              <div className="w-9 h-9 rounded-xl bg-[#E6F9F0] dark:bg-emerald-950/70 text-emerald-500 flex items-center justify-center">
-                <Clock className="w-4 h-4" />
-              </div>
-            </div>
-            <div className="text-xl sm:text-2xl font-bold tracking-tight text-[#006EC4] dark:text-sky-400">
-              {pendingBills.length}
-            </div>
-            <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400">
-              <span>Awaiting Admin Review</span>
-              <span className="text-slate-400">Approval Queue</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Tab Content Destination Anchor (smooth auto-scroll lands under the common overview cards) */}
-        <div id="tab-content" ref={tabContentRef} className="scroll-mt-28 sm:scroll-mt-24" />
+        )}
 
         {/* TAB 1: APPROVAL QUEUE */}
         {activeTab === 'queue' && (
@@ -3032,6 +3210,115 @@ export default function AdminPortalPage() {
                 </div>
               </div>
 
+              {/* Payment Mode Collection Breakdown (Cash, Online, Balance Due) */}
+              <div className="mt-4 p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-3.5 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <DollarSign className="w-4 h-4 text-[#006EC4]" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                      Payment Collection &amp; Settlement (Cash / Online / Due)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] text-slate-400">Quick Fill:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCashAmount(finalTotalInr.toFixed(2));
+                        setOnlineAmount('');
+                      }}
+                      className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 transition"
+                    >
+                      All Cash
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOnlineAmount(finalTotalInr.toFixed(2));
+                        setCashAmount('');
+                      }}
+                      className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 text-[#006EC4] dark:text-sky-300 border border-sky-200 dark:border-sky-800 transition"
+                    >
+                      All Online / UPI
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCashAmount('');
+                        setOnlineAmount('');
+                      }}
+                      className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition"
+                    >
+                      Full Credit / Unpaid
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-1">
+                      Cash Collected (₹)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={cashAmount}
+                      onChange={(e) => setCashAmount(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2.5 bg-[#F8FAFC] dark:bg-slate-950 border border-emerald-300 dark:border-emerald-700 rounded-[10px] text-emerald-800 dark:text-emerald-300 font-mono text-xs font-bold focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-sky-700 dark:text-sky-400 mb-1">
+                      Online / UPI Collected (₹)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={onlineAmount}
+                      onChange={(e) => setOnlineAmount(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2.5 bg-[#F8FAFC] dark:bg-slate-950 border border-sky-300 dark:border-sky-700 rounded-[10px] text-[#006EC4] dark:text-sky-300 font-mono text-xs font-bold focus:outline-none focus:ring-1 focus:ring-[#006EC4]"
+                    />
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                      Total Collected Amount
+                    </span>
+                    <div className="px-3 py-2.5 bg-[#F8FAFC] dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-[10px] font-mono text-xs font-bold text-slate-900 dark:text-white flex items-center justify-between">
+                      <span>₹{totalPaid.toFixed(2)}</span>
+                      <span className="text-[10px] font-normal text-slate-400">
+                        {totalPaid >= finalTotalInr ? 'Paid in full' : 'Partial'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                      {totalPaid > finalTotalInr ? 'Change Return (₹)' : 'Remaining / Balance Due (₹)'}
+                    </span>
+                    <div className={`px-3 py-2.5 rounded-[10px] border font-mono text-xs font-bold flex items-center justify-between ${
+                      totalPaid > finalTotalInr
+                        ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-300 text-blue-700 dark:text-blue-300'
+                        : balanceDue > 0
+                        ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+                        : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                    }`}>
+                      <span>
+                        ₹{totalPaid > finalTotalInr ? changeReturn.toFixed(2) : balanceDue.toFixed(2)}
+                      </span>
+                      <span className="text-[10px] font-bold uppercase">
+                        {totalPaid > finalTotalInr ? 'Return Change' : balanceDue > 0 ? 'Due / Credit' : 'Zero Balance'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               {/* Step 4: Summary Card */}
               <div className="mt-5 p-4 bg-[#EEF5FC] dark:bg-slate-900 rounded-2xl border border-[#006EC4]/25 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono">
                 <div>
@@ -3916,6 +4203,35 @@ export default function AdminPortalPage() {
               </div>
             </div>
 
+            {inspectBill.invoice_details && (inspectBill.invoice_details.cash_amount !== undefined || inspectBill.invoice_details.online_amount !== undefined) && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#EEF5FC]/60 dark:bg-slate-950 p-3.5 rounded-2xl border border-[#006EC4]/25 text-xs font-mono">
+                <div>
+                  <span className="text-slate-400 text-[10px] uppercase">Cash Collected</span>
+                  <p className="font-bold text-emerald-600 dark:text-emerald-400">
+                    ₹{parseFloat(inspectBill.invoice_details.cash_amount || '0').toFixed(2)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[10px] uppercase">Online / UPI</span>
+                  <p className="font-bold text-sky-600 dark:text-sky-400">
+                    ₹{parseFloat(inspectBill.invoice_details.online_amount || '0').toFixed(2)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[10px] uppercase">Total Paid</span>
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    ₹{parseFloat(inspectBill.invoice_details.total_paid || '0').toFixed(2)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[10px] uppercase">Balance Due</span>
+                  <p className={`font-bold ${parseFloat(inspectBill.invoice_details.balance_due || '0') > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                    {parseFloat(inspectBill.invoice_details.balance_due || '0') > 0 ? `₹${parseFloat(inspectBill.invoice_details.balance_due).toFixed(2)}` : 'Fully Paid ✓'}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {inspectBill.rejection_reason && (
               <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-xs text-rose-600 dark:text-rose-400">
                 <strong>Rejection Reason:</strong> {inspectBill.rejection_reason}
@@ -3995,6 +4311,16 @@ export default function AdminPortalPage() {
         <div className="grid grid-cols-6 gap-0.5 p-1">
           <button
             type="button"
+            onClick={() => handleTabChange('dashboard')}
+            className={`flex flex-col items-center justify-center py-1.5 rounded-lg text-[10px] font-semibold transition ${
+              activeTab === 'dashboard' ? 'bg-[#006EC4] text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <LayoutGrid className="w-4 h-4 mb-0.5" />
+            <span>Home</span>
+          </button>
+          <button
+            type="button"
             onClick={() => handleTabChange('generate')}
             className={`flex flex-col items-center justify-center py-1.5 rounded-lg text-[10px] font-bold transition ${
               activeTab === 'generate'
@@ -4037,16 +4363,6 @@ export default function AdminPortalPage() {
           >
             <FileText className="w-4 h-4 mb-0.5" />
             <span>Bills</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTabChange('scrap')}
-            className={`flex flex-col items-center justify-center py-1.5 rounded-lg text-[10px] font-semibold transition ${
-              activeTab === 'scrap' ? 'bg-[#006EC4] text-white' : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <TrendingUp className="w-4 h-4 mb-0.5" />
-            <span>Scrap</span>
           </button>
           <button
             type="button"

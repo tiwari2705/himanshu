@@ -19,6 +19,10 @@ export interface InvoicePartyDetails {
   party_state?: string;
   party_state_code?: string;
   narration?: string;
+  cash_amount?: number;
+  online_amount?: number;
+  total_paid?: number;
+  balance_due?: number;
 }
 
 export interface InvoiceLineItemDetail {
@@ -232,6 +236,14 @@ export function generateTaxInvoiceHtml(bill: any, copyOverride?: string): string
   const grandTotalRounded = Math.round(totalTaxable + totalGst);
   const amountInWords = numberToIndianWords(grandTotalRounded);
 
+  const cashPaid = typeof details.cash_amount === 'number' ? details.cash_amount : parseFloat(details.cash_amount || '0') || 0;
+  const onlinePaid = typeof details.online_amount === 'number' ? details.online_amount : parseFloat(details.online_amount || '0') || 0;
+  const totalPaid = typeof details.total_paid === 'number' ? details.total_paid : (cashPaid + onlinePaid);
+  const hasPaymentDetails = details.cash_amount !== undefined || details.online_amount !== undefined || details.total_paid !== undefined;
+  const balanceDue = hasPaymentDetails
+    ? (typeof details.balance_due === 'number' ? details.balance_due : Math.max(0, grandTotalRounded - totalPaid))
+    : 0;
+
   const itemsHtml = lineRows
     .map(
       (r) => `<tr class="item-row"><td class="col-sno">${r.sno}</td><td class="col-desc">${esc(r.itemDetail)}</td><td class="col-hsn">${esc(r.hsn)}</td><td class="col-qty">${r.qty}</td><td class="col-uom">${esc(r.uom)}</td><td class="col-rate">${r.rate}</td><td class="col-gstp">${r.gstPct}</td><td class="col-gst">${r.gstAmt}</td><td class="col-amt">${r.amount}</td></tr>`
@@ -354,6 +366,14 @@ export function generateTaxInvoiceHtml(bill: any, copyOverride?: string): string
           <tr><td>Add IGST</td><td>${igst.toFixed(2)}</td></tr>
           <tr><td>Total Tax Amount GST</td><td>${totalGst.toFixed(2)}</td></tr>
           <tr><td>Total Amount After TAX</td><td>${grandTotalRounded}</td></tr>
+          ${hasPaymentDetails ? `
+          <tr><td style="font-size:11px; color:#475569;">Cash Received</td><td style="font-size:11px; color:#047857;">₹${cashPaid.toFixed(2)}</td></tr>
+          <tr><td style="font-size:11px; color:#475569;">Online / UPI Received</td><td style="font-size:11px; color:#0284c7;">₹${onlinePaid.toFixed(2)}</td></tr>
+          <tr><td style="font-size:11px; font-weight:bold;">Total Amount Paid</td><td style="font-size:11px; font-weight:bold; color:#16a34a;">₹${totalPaid.toFixed(2)}</td></tr>
+          <tr style="background:${balanceDue > 0 ? '#fff7ed' : '#f0fdf4'}; font-weight:bold;">
+            <td style="color:${balanceDue > 0 ? '#c2410c' : '#15803d'}; font-size:11.5px;">${balanceDue > 0 ? 'Balance / Due Amount' : 'Payment Status'}</td>
+            <td style="color:${balanceDue > 0 ? '#c2410c' : '#15803d'}; font-size:11.5px;">${balanceDue > 0 ? `₹${balanceDue.toFixed(2)}` : 'Fully Paid ✓'}</td>
+          </tr>` : ''}
         </table>
       </div>
     </div>

@@ -341,6 +341,10 @@ export async function POST(request: NextRequest) {
       party_state: invoice_details?.party_state || 'Haryana',
       party_state_code: invoice_details?.party_state_code || '06',
       narration: invoice_details?.narration || '',
+      cash_amount: typeof invoice_details?.cash_amount === 'number' ? invoice_details.cash_amount : parseFloat(invoice_details?.cash_amount || '0') || 0,
+      online_amount: typeof invoice_details?.online_amount === 'number' ? invoice_details.online_amount : parseFloat(invoice_details?.online_amount || '0') || 0,
+      total_paid: typeof invoice_details?.total_paid === 'number' ? invoice_details.total_paid : parseFloat(invoice_details?.total_paid || '0') || 0,
+      balance_due: typeof invoice_details?.balance_due === 'number' ? invoice_details.balance_due : parseFloat(invoice_details?.balance_due || '0') || 0,
     };
 
     // 7. Atomic DB Transaction: Insert bill and bill_items

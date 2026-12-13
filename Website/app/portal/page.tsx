@@ -209,6 +209,8 @@ export default function WorkerPortalPage() {
 
   const [sellingPrice, setSellingPrice] = useState('');
   const [gstRate, setGstRate] = useState('0');
+  const [cashAmount, setCashAmount] = useState('');
+  const [onlineAmount, setOnlineAmount] = useState('');
   const [manufacturedItems, setManufacturedItems] = useState<ManufacturedItemState[]>([
     createDefaultItem('', ''),
   ]);
@@ -707,6 +709,12 @@ export default function WorkerPortalPage() {
     numericGstRate
   );
 
+  const cashVal = parseFloat(cashAmount) || 0;
+  const onlineVal = parseFloat(onlineAmount) || 0;
+  const totalPaid = cashVal + onlineVal;
+  const balanceDue = Math.max(0, finalTotalInr - totalPaid);
+  const changeReturn = totalPaid > finalTotalInr ? totalPaid - finalTotalInr : 0;
+
   const handlePreviewDraftInvoice = () => {
     const draftItems: any[] = [];
 
@@ -771,6 +779,10 @@ export default function WorkerPortalPage() {
         vehicle_number: vehicleNumber.trim() || '-',
         place_of_supply: placeOfSupply.trim() || partyAddress.trim() || partyState,
         narration: narration.trim(),
+        cash_amount: cashVal,
+        online_amount: onlineVal,
+        total_paid: totalPaid,
+        balance_due: balanceDue,
       },
       items: draftItems,
     };
@@ -866,6 +878,10 @@ export default function WorkerPortalPage() {
           vehicle_number: vehicleNumber.trim(),
           place_of_supply: placeOfSupply.trim() || partyAddress.trim() || partyState,
           narration: narration.trim(),
+          cash_amount: cashVal,
+          online_amount: onlineVal,
+          total_paid: totalPaid,
+          balance_due: balanceDue,
         },
         items: flatItems,
       };
@@ -889,6 +905,8 @@ export default function WorkerPortalPage() {
       setPlaceOfSupply('');
       setNarration('');
       setSellingPrice('');
+      setCashAmount('');
+      setOnlineAmount('');
       setNewProductName('');
       setShowNewProductBox(false);
       setManufacturedItems([createDefaultItem(products[0]?.id || '', variants[0]?.id || '')]);
@@ -1825,6 +1843,115 @@ export default function WorkerPortalPage() {
                 </div>
               </div>
 
+              {/* Payment Mode Collection Breakdown (Cash, Online, Balance Due) */}
+              <div className="mt-4 p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-3.5 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <Calculator className="w-4 h-4 text-[#006EC4]" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                      Payment Collection &amp; Settlement (Cash / Online / Due)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-[11px] text-slate-400">Quick Fill:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCashAmount(finalTotalInr.toFixed(2));
+                        setOnlineAmount('');
+                      }}
+                      className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 transition"
+                    >
+                      All Cash
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOnlineAmount(finalTotalInr.toFixed(2));
+                        setCashAmount('');
+                      }}
+                      className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 text-[#006EC4] dark:text-sky-300 border border-sky-200 dark:border-sky-800 transition"
+                    >
+                      All Online / UPI
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCashAmount('');
+                        setOnlineAmount('');
+                      }}
+                      className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition"
+                    >
+                      Full Credit / Unpaid
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-emerald-700 dark:text-emerald-400 mb-1">
+                      Cash Collected (₹)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={cashAmount}
+                      onChange={(e) => setCashAmount(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2.5 bg-[#F8FAFC] dark:bg-slate-950 border border-emerald-300 dark:border-emerald-700 rounded-[10px] text-emerald-800 dark:text-emerald-300 font-mono text-xs font-bold focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-sky-700 dark:text-sky-400 mb-1">
+                      Online / UPI Collected (₹)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={onlineAmount}
+                      onChange={(e) => setOnlineAmount(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full px-3 py-2.5 bg-[#F8FAFC] dark:bg-slate-950 border border-sky-300 dark:border-sky-700 rounded-[10px] text-[#006EC4] dark:text-sky-300 font-mono text-xs font-bold focus:outline-none focus:ring-1 focus:ring-[#006EC4]"
+                    />
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                      Total Collected Amount
+                    </span>
+                    <div className="px-3 py-2.5 bg-[#F8FAFC] dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-[10px] font-mono text-xs font-bold text-slate-900 dark:text-white flex items-center justify-between">
+                      <span>₹{totalPaid.toFixed(2)}</span>
+                      <span className="text-[10px] font-normal text-slate-400">
+                        {totalPaid >= finalTotalInr ? 'Paid in full' : 'Partial'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                      {totalPaid > finalTotalInr ? 'Change Return (₹)' : 'Remaining / Balance Due (₹)'}
+                    </span>
+                    <div className={`px-3 py-2.5 rounded-[10px] border font-mono text-xs font-bold flex items-center justify-between ${
+                      totalPaid > finalTotalInr
+                        ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-300 text-blue-700 dark:text-blue-300'
+                        : balanceDue > 0
+                        ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300'
+                        : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                    }`}>
+                      <span>
+                        ₹{totalPaid > finalTotalInr ? changeReturn.toFixed(2) : balanceDue.toFixed(2)}
+                      </span>
+                      <span className="text-[10px] font-bold uppercase">
+                        {totalPaid > finalTotalInr ? 'Return Change' : balanceDue > 0 ? 'Due / Credit' : 'Zero Balance'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
 
               {/* Step 4: Summary Card */}
               <div className="mt-5 p-4 bg-[#EEF5FC] dark:bg-slate-900 rounded-2xl border border-[#006EC4]/25 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono">
@@ -1921,6 +2048,36 @@ export default function WorkerPortalPage() {
                 </p>
               </div>
             </div>
+
+            {selectedDecisionBill.invoice_details && (selectedDecisionBill.invoice_details.cash_amount !== undefined || selectedDecisionBill.invoice_details.online_amount !== undefined) && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#EEF5FC]/60 dark:bg-slate-950 p-3.5 rounded-2xl border border-[#006EC4]/25 text-xs font-mono">
+                <div>
+                  <span className="text-slate-400 text-[10px] uppercase">Cash Collected</span>
+                  <p className="font-bold text-emerald-600 dark:text-emerald-400">
+                    ₹{parseFloat(selectedDecisionBill.invoice_details.cash_amount || '0').toFixed(2)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[10px] uppercase">Online / UPI</span>
+                  <p className="font-bold text-sky-600 dark:text-sky-400">
+                    ₹{parseFloat(selectedDecisionBill.invoice_details.online_amount || '0').toFixed(2)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[10px] uppercase">Total Paid</span>
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    ₹{parseFloat(selectedDecisionBill.invoice_details.total_paid || '0').toFixed(2)}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[10px] uppercase">Balance Due</span>
+                  <p className={`font-bold ${parseFloat(selectedDecisionBill.invoice_details.balance_due || '0') > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                    {parseFloat(selectedDecisionBill.invoice_details.balance_due || '0') > 0 ? `₹${parseFloat(selectedDecisionBill.invoice_details.balance_due).toFixed(2)}` : 'Fully Paid ✓'}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {selectedDecisionBill.items && selectedDecisionBill.items.length > 0 && (
               <div className="space-y-1.5">
                 <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Materials to Consume</span>
