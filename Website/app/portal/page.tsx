@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { calculateRunningFeet, calculateGst, FrameFormulaType } from '@/lib/calculations';
 import { INDIAN_STATES, getDefaultHsnAndUom, openAndPrintTaxInvoice } from '@/lib/invoice-template';
+import SearchableSelect from '@/components/SearchableSelect';
 
 function ImsCubeLogo({ className = 'w-8 h-8' }: { className?: string }) {
   return (
@@ -1557,19 +1558,30 @@ export default function WorkerPortalPage() {
                           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                             Item Built / Product <span className="text-red-500">*</span>
                           </label>
-                          <select
+                          <SearchableSelect
                             value={item.productId}
-                            onChange={(e) => updateManufacturedItem(itemIdx, 'productId', e.target.value)}
-                            className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs font-medium focus:outline-none focus:border-[#006EC4]"
-                          >
-                            {products.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}
-                              </option>
-                            ))}
-                            <option value="DIRECT">Direct Item (Hardware / Paint / Other)</option>
-                            <option value="OTHER">Other / Add New Product...</option>
-                          </select>
+                            onChange={(val) => updateManufacturedItem(itemIdx, 'productId', val)}
+                            options={[
+                              ...products.map((p) => ({
+                                value: p.id,
+                                label: p.name,
+                                badge: p.frame_formula_type === 'DOOR_2L_PLUS_B' ? '(2L+B)' : p.frame_formula_type === 'WINDOW_2_L_PLUS_B' ? '2(L+B)' : 'Custom',
+                                sublabel: p.frame_formula_type === 'DOOR_2L_PLUS_B' ? 'Rule: (2L+B)' : p.frame_formula_type === 'WINDOW_2_L_PLUS_B' ? 'Rule: 2(L+B)' : 'Custom',
+                              })),
+                              {
+                                value: 'DIRECT',
+                                label: 'Direct Item (Hardware / Paint / Other)',
+                                badge: 'Direct',
+                              },
+                              {
+                                value: 'OTHER',
+                                label: 'Other / Add New Product...',
+                                badge: '+ New',
+                              },
+                            ]}
+                            placeholder="Select product..."
+                            searchPlaceholder="Type to search product or formula..."
+                          />
                         </div>
 
                         <div>
@@ -1677,19 +1689,24 @@ export default function WorkerPortalPage() {
                                   <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                                     Raw Material / Component <span className="text-red-500">*</span>
                                   </label>
-                                  <select
+                                  <SearchableSelect
                                     value={mat.materialVariantId}
-                                    onChange={(e) => updateItemMaterial(itemIdx, matIdx, 'materialVariantId', e.target.value)}
-                                    className="w-full px-2.5 py-2 bg-[#F8FAFC] dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:border-[#006EC4]"
-                                    required
-                                  >
-                                    <option value="">Select Material...</option>
-                                    {variants.map((v) => (
-                                      <option key={v.id} value={v.id}>
-                                        [{v.category}] {v.name} (Stock: {v.base_unit === 'GRAM' ? `${(v.current_stock / 1000).toFixed(1)} kg` : `${v.current_stock} ${v.base_unit}`})
-                                      </option>
-                                    ))}
-                                  </select>
+                                    onChange={(val) => updateItemMaterial(itemIdx, matIdx, 'materialVariantId', val)}
+                                    options={variants.map((v) => {
+                                      const stockStr = v.base_unit === 'GRAM'
+                                        ? `${(v.current_stock / 1000).toFixed(1)} kg`
+                                        : `${v.current_stock} ${v.base_unit}`;
+                                      return {
+                                        value: v.id,
+                                        label: v.name,
+                                        badge: v.category,
+                                        sublabel: `Stock: ${stockStr}`,
+                                        category: v.category,
+                                      };
+                                    })}
+                                    placeholder="Select material..."
+                                    searchPlaceholder="Search material by name or category..."
+                                  />
                                 </div>
 
                                 {isDim ? (
