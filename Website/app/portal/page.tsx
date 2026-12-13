@@ -148,6 +148,8 @@ interface Bill {
   items?: BillItem[];
 }
 
+const DEFAULT_TRANSPORT_MODES = ['Intra', 'By Road', 'Self'];
+
 export default function WorkerPortalPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<'dashboard' | 'generate'>('dashboard');
@@ -197,7 +199,10 @@ export default function WorkerPortalPage() {
   const [partyState, setPartyState] = useState('Haryana');
   const [partyStateCode, setPartyStateCode] = useState('06');
   const [invoiceType, setInvoiceType] = useState('Credit');
+  const [transportModes, setTransportModes] = useState<string[]>(DEFAULT_TRANSPORT_MODES);
   const [transportMode, setTransportMode] = useState('Intra');
+  const [showAddTransportInput, setShowAddTransportInput] = useState(false);
+  const [newTransportModeInput, setNewTransportModeInput] = useState('');
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [placeOfSupply, setPlaceOfSupply] = useState('');
   const [narration, setNarration] = useState('');
@@ -209,6 +214,36 @@ export default function WorkerPortalPage() {
   ]);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('ims_custom_transport_modes');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setTransportModes(Array.from(new Set([...DEFAULT_TRANSPORT_MODES, ...parsed])));
+          }
+        }
+      } catch (e) {}
+    }
+  }, []);
+
+  const handleAddCustomTransport = () => {
+    const trimmed = newTransportModeInput.trim();
+    if (!trimmed) return;
+    const updated = Array.from(new Set([...transportModes, trimmed]));
+    setTransportModes(updated);
+    setTransportMode(trimmed);
+    setShowAddTransportInput(false);
+    setNewTransportModeInput('');
+    if (typeof window !== 'undefined') {
+      try {
+        const customOnes = updated.filter((m) => !DEFAULT_TRANSPORT_MODES.includes(m));
+        localStorage.setItem('ims_custom_transport_modes', JSON.stringify(customOnes));
+      } catch {}
+    }
+  };
 
   // Worker Bill Decision Gateway Modal states (Approve / reject / secret key)
   const [selectedDecisionBill, setSelectedDecisionBill] = useState<Bill | null>(null);
@@ -1299,18 +1334,79 @@ export default function WorkerPortalPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Transport &amp; Bill Type</label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">Transport &amp; Bill Type</label>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddTransportInput(!showAddTransportInput)}
+                        className="text-[10px] text-[#006EC4] dark:text-sky-400 hover:underline font-semibold"
+                      >
+                        {showAddTransportInput ? 'Close' : '+ Add Mode'}
+                      </button>
+                    </div>
                     <div className="grid grid-cols-2 gap-1.5">
-                      <select value={transportMode} onChange={(e) => setTransportMode(e.target.value)} className="w-full px-2 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs">
-                        <option value="Intra">Intra</option>
-                        <option value="By Road">By Road</option>
-                        <option value="Self">Self</option>
+                      <select
+                        value={transportMode}
+                        onChange={(e) => {
+                          if (e.target.value === '__ADD_NEW__') {
+                            setShowAddTransportInput(true);
+                            setNewTransportModeInput('');
+                          } else {
+                            setTransportMode(e.target.value);
+                          }
+                        }}
+                        className="w-full px-2 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs"
+                      >
+                        {transportModes.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                        <option value="__ADD_NEW__">Other / Add New...</option>
                       </select>
                       <select value={invoiceType} onChange={(e) => setInvoiceType(e.target.value)} className="w-full px-2 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs">
                         <option value="Credit">Credit</option>
                         <option value="Cash">Cash</option>
                       </select>
                     </div>
+
+                    {showAddTransportInput && (
+                      <div className="mt-1.5 p-2 bg-[#EEF5FC] dark:bg-sky-950/40 rounded-[10px] border border-[#006EC4]/30 space-y-1.5 animate-in fade-in">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-[#006EC4] dark:text-sky-300">
+                          <span>Add New Transport Mode</span>
+                          <button
+                            type="button"
+                            onClick={() => setShowAddTransportInput(false)}
+                            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            autoFocus
+                            value={newTransportModeInput}
+                            onChange={(e) => setNewTransportModeInput(e.target.value)}
+                            placeholder="e.g. By Train, Courier, Tempo"
+                            className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#006EC4]"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddCustomTransport();
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddCustomTransport}
+                            className="px-3 py-1.5 bg-[#006EC4] hover:bg-[#005A9E] text-white rounded-md text-xs font-medium transition"
+                          >
+                            Add
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Vehicle Number</label>
