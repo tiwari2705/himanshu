@@ -45,7 +45,7 @@ body {
   }
   html,
   body {
-    @apply bg-[#F8FAFC] text-slate-900 dark:bg-[#0B1120] dark:text-slate-50 overflow-x-hidden transition-colors duration-200;
+    @apply bg-[#F8FAFC] text-slate-900 dark:bg-[#0B1120] dark:text-slate-50 overflow-x-clip transition-colors duration-200;
     -webkit-tap-highlight-color: transparent;
   }
 }

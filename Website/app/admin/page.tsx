@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Package,
@@ -251,6 +251,38 @@ const createDefaultItemAdmin = (prodId: string = '', variantId: string = '', cat
   };
 };
 
+export function getBillFinancials(bill: Bill) {
+  const finalTotal = parseFloat(bill.final_total_inr?.toString() || '0') || 0;
+  const inv = bill.invoice_details || {};
+  const hasInvPayment = inv.cash_amount !== undefined || inv.online_amount !== undefined || inv.total_paid !== undefined;
+
+  const cashAmount = hasInvPayment ? (parseFloat(inv.cash_amount || '0') || 0) : 0;
+  const onlineAmount = hasInvPayment ? (parseFloat(inv.online_amount || '0') || 0) : 0;
+  const totalPaid = hasInvPayment
+    ? (typeof inv.total_paid === 'number' ? inv.total_paid : cashAmount + onlineAmount)
+    : (bill.status === 'APPROVED' ? finalTotal : 0);
+
+  const balanceDue = hasInvPayment
+    ? (typeof inv.balance_due === 'number' ? inv.balance_due : Math.max(0, finalTotal - totalPaid))
+    : (bill.status === 'APPROVED' ? 0 : finalTotal);
+
+  const isFullyPaid = balanceDue <= 0 && (totalPaid > 0 || finalTotal === 0);
+  const isPartialDue = totalPaid > 0 && balanceDue > 0;
+  const isUnpaidDue = totalPaid === 0 && finalTotal > 0;
+
+  return {
+    finalTotal,
+    cashAmount,
+    onlineAmount,
+    totalPaid,
+    balanceDue,
+    isFullyPaid,
+    isPartialDue,
+    isUnpaidDue,
+    hasInvPayment,
+  };
+}
+
 const DEFAULT_TRANSPORT_MODES = ['Intra', 'By Road', 'Self'];
 
 export default function AdminPortalPage() {
@@ -384,6 +416,7 @@ export default function AdminPortalPage() {
   // Search & Filter
   const [billSearch, setBillSearch] = useState('');
   const [billStatusFilter, setBillStatusFilter] = useState<'ALL' | 'APPROVED' | 'REJECTED'>('ALL');
+  const [billPaymentFilter, setBillPaymentFilter] = useState<'ALL' | 'DUE' | 'PAID'>('ALL');
   const [inventorySearch, setInventorySearch] = useState('');
 
   // Modals
@@ -936,6 +969,61 @@ export default function AdminPortalPage() {
     }
   };
 
+  // Advance to next text box when Enter is pressed (and previous on Shift+Enter)
+  const handleFormKeyDownAdvance = (e: React.KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== 'Enter') return;
+
+    const target = e.target as HTMLElement;
+    // Don't intercept Enter on textareas or buttons
+    if (target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON') {
+      return;
+    }
+
+    // Don't intercept if user is typing inside SearchableSelect search box or custom transport input
+    if (target.closest('[data-searchable-select-input]') || target.closest('[data-custom-transport-input]')) {
+      return;
+    }
+
+    e.preventDefault();
+
+    const form = e.currentTarget;
+    const focusableSelectors = [
+      'input:not([type="hidden"]):not([disabled]):not([readonly])',
+      'select:not([disabled])',
+      'button[data-searchable-select-trigger="true"]:not([disabled])',
+      'button[type="submit"]:not([disabled])',
+    ].join(', ');
+
+    const elements = Array.from(form.querySelectorAll<HTMLElement>(focusableSelectors)).filter((el) => {
+      return el.offsetParent !== null && !el.closest('[data-ignore-advance]');
+    });
+
+    const currentIndex = elements.indexOf(target);
+    if (currentIndex !== -1) {
+      if (e.shiftKey) {
+        const prev = elements[currentIndex - 1];
+        if (prev) {
+          prev.focus();
+          try {
+            if (prev instanceof HTMLInputElement && ['text', 'search', 'tel', 'url'].includes(prev.type)) {
+              prev.select();
+            }
+          } catch {}
+        }
+      } else {
+        const next = elements[currentIndex + 1];
+        if (next) {
+          next.focus();
+          try {
+            if (next instanceof HTMLInputElement && ['text', 'search', 'tel', 'url'].includes(next.type)) {
+              next.select();
+            }
+          } catch {}
+        }
+      }
+    }
+  };
+
   useEffect(() => {
     checkAuth();
     loadAllData();
@@ -1438,17 +1526,58 @@ export default function AdminPortalPage() {
     }
   };
 
-  // Filtered bills
+  // Filtered bills with search, status, and payment filters
   const filteredAllBills = allBills.filter((bill) => {
     const matchesStatus = billStatusFilter === 'ALL' || bill.status === billStatusFilter;
+    const f = getBillFinancials(bill);
+    const matchesPayment =
+      billPaymentFilter === 'ALL' ||
+      (billPaymentFilter === 'DUE' && f.balanceDue > 0) ||
+      (billPaymentFilter === 'PAID' && f.balanceDue <= 0);
+
+    const q = billSearch.toLowerCase().trim();
     const matchesSearch =
-      !billSearch.trim() ||
-      bill.bill_number.toLowerCase().includes(billSearch.toLowerCase()) ||
-      bill.customer_name.toLowerCase().includes(billSearch.toLowerCase()) ||
-      bill.product_name.toLowerCase().includes(billSearch.toLowerCase()) ||
-      bill.worker_username.toLowerCase().includes(billSearch.toLowerCase());
-    return matchesStatus && matchesSearch;
+      !q ||
+      bill.bill_number.toLowerCase().includes(q) ||
+      bill.customer_name.toLowerCase().includes(q) ||
+      bill.product_name.toLowerCase().includes(q) ||
+      bill.worker_username.toLowerCase().includes(q) ||
+      (bill.invoice_details?.party_address && String(bill.invoice_details.party_address).toLowerCase().includes(q)) ||
+      (bill.invoice_details?.party_gstin && String(bill.invoice_details.party_gstin).toLowerCase().includes(q)) ||
+      (bill.invoice_details?.vehicle_number && String(bill.invoice_details.vehicle_number).toLowerCase().includes(q));
+
+    return matchesStatus && matchesPayment && matchesSearch;
   });
+
+  // Customer Statement Rollup Summary (Calculates aggregate financials across matching bills)
+  const customerStatementSummary = useMemo(() => {
+    let totalBilled = 0;
+    let totalCash = 0;
+    let totalOnline = 0;
+    let totalBalanceDue = 0;
+    let dueCount = 0;
+    let paidCount = 0;
+
+    filteredAllBills.forEach((b) => {
+      const f = getBillFinancials(b);
+      totalBilled += f.finalTotal;
+      totalCash += f.cashAmount;
+      totalOnline += f.onlineAmount;
+      totalBalanceDue += f.balanceDue;
+      if (f.balanceDue > 0) dueCount++;
+      else paidCount++;
+    });
+
+    return {
+      totalBilled,
+      totalCash,
+      totalOnline,
+      totalBalanceDue,
+      dueCount,
+      paidCount,
+      count: filteredAllBills.length,
+    };
+  }, [filteredAllBills]);
 
   // Filtered inventory
   const filteredInventory = inventory.filter((item) =>
@@ -1469,171 +1598,172 @@ export default function AdminPortalPage() {
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex flex-col lg:flex-row">
       {/* Left Sidebar — Figma PNG 5 Soft Pastel Sky-Blue Navigation */}
-      <aside className="hidden lg:flex w-[256px] shrink-0 flex-col justify-between rounded-[24px] bg-[#D6E8F8] dark:bg-[#111C33] p-5 m-3 mr-0 sticky top-3 h-[calc(100vh-1.5rem)] select-none">
-        <div>
-          <div className="flex items-center gap-3 px-2 pt-1 pb-7">
-            <ImsCubeLogo className="w-8 h-9 shrink-0" />
-            <div>
-              <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white block leading-none">
-                Inventory
-              </span>
-              <span className="text-[10px] font-medium text-slate-600 dark:text-slate-400 block mt-0.5">
-                STEELCRAFT ERP v2.0
-              </span>
+      <aside className="hidden lg:flex w-[256px] shrink-0 self-stretch min-h-[calc(100vh-1.5rem)] rounded-[24px] bg-[#D6E8F8] dark:bg-[#111C33] m-3 mr-0 select-none">
+        <div className="sticky top-3 flex flex-col justify-between p-5 h-[calc(100vh-1.5rem)] w-full">
+          <div>
+            <div className="flex items-center gap-3 px-2 pt-1 pb-7">
+              <ImsCubeLogo className="w-8 h-9 shrink-0" />
+              <div>
+                <span className="text-lg font-bold tracking-tight text-slate-900 dark:text-white block leading-none">
+                  Inventory
+                </span>
+                <span className="text-[10px] font-medium text-slate-600 dark:text-slate-400 block mt-0.5">
+                  STEELCRAFT ERP v2.0
+                </span>
+              </div>
             </div>
+
+            <nav className="space-y-1.5 overflow-y-auto max-h-[calc(100vh-15rem)] scrollbar-none">
+              <button
+                onClick={() => handleTabChange('dashboard')}
+                className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
+                  activeTab === 'dashboard'
+                    ? 'bg-[#006EC4] text-white font-semibold shadow-sm'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
+                }`}
+              >
+                {activeTab === 'dashboard' && (
+                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-white" />
+                )}
+                <LayoutGrid className="w-4 h-4 shrink-0" />
+                <span>Dashboard Overview</span>
+              </button>
+
+              <button
+                onClick={() => handleTabChange('generate')}
+                className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
+                  activeTab === 'generate'
+                    ? 'bg-[#006EC4] text-white font-semibold shadow-sm'
+                    : 'bg-[#EEF5FC] dark:bg-sky-950/60 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/25 hover:bg-[#D6E8F8] font-semibold'
+                }`}
+              >
+                {activeTab === 'generate' && (
+                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-white" />
+                )}
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Generate Bill</span>
+              </button>
+
+              <button
+                onClick={() => handleTabChange('queue')}
+                className={`w-full relative flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs transition-all ${
+                  activeTab === 'queue'
+                    ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
+                }`}
+              >
+                {activeTab === 'queue' && (
+                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#006EC4] dark:bg-sky-400" />
+                )}
+                <span className="flex items-center gap-2.5">
+                  <Clock className="w-4 h-4 shrink-0" />
+                  <span>Approval Queue</span>
+                </span>
+                {pendingBills.length > 0 && (
+                  <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#006EC4] text-white">
+                    {pendingBills.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                onClick={() => handleTabChange('inventory')}
+                className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
+                  activeTab === 'inventory'
+                    ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
+                }`}
+              >
+                {activeTab === 'inventory' && (
+                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#006EC4] dark:bg-sky-400" />
+                )}
+                <Box className="w-4 h-4 shrink-0" />
+                <span>ERP Inventory &amp; Ledger</span>
+              </button>
+
+              <button
+                onClick={() => handleTabChange('history')}
+                className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
+                  activeTab === 'history'
+                    ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
+                }`}
+              >
+                {activeTab === 'history' && (
+                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#006EC4] dark:bg-sky-400" />
+                )}
+                <FileText className="w-4 h-4 shrink-0" />
+                <span>Production Bills History</span>
+              </button>
+
+              <button
+                onClick={() => handleTabChange('workers')}
+                className={`w-full relative flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs transition-all ${
+                  activeTab === 'workers'
+                    ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
+                }`}
+              >
+                {activeTab === 'workers' && (
+                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#006EC4] dark:bg-sky-400" />
+                )}
+                <span className="flex items-center gap-2.5">
+                  <UserCheck className="w-4 h-4 shrink-0" />
+                  <span>Worker Management</span>
+                </span>
+                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-white/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                  {workers.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => handleTabChange('masters')}
+                className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
+                  activeTab === 'masters'
+                    ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
+                }`}
+              >
+                {activeTab === 'masters' && (
+                  <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#006EC4] dark:bg-sky-400" />
+                )}
+                <Layers className="w-4 h-4 shrink-0" />
+                <span>BOM &amp; Product Masters</span>
+              </button>
+            </nav>
           </div>
 
-          <nav className="space-y-1.5">
+          <div className="space-y-3 pt-4 border-t border-[#BFD8EE] dark:border-slate-800 shrink-0">
             <button
-              onClick={() => handleTabChange('dashboard')}
-              className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
-                activeTab === 'dashboard'
-                  ? 'bg-[#006EC4] text-white font-semibold shadow-sm'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
-              }`}
+              onClick={handleLogout}
+              className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 transition-colors"
             >
-              {activeTab === 'dashboard' && (
-                <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-white" />
-              )}
-              <LayoutGrid className="w-4 h-4 shrink-0" />
-              <span>Dashboard Overview</span>
+              <LogOut className="w-4 h-4" />
+              <span>Sign Out ({currentUser?.username || 'Admin'})</span>
             </button>
 
-            <button
-              onClick={() => handleTabChange('generate')}
-              className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
-                activeTab === 'generate'
-                  ? 'bg-[#006EC4] text-white font-semibold shadow-sm'
-                  : 'bg-[#EEF5FC] dark:bg-sky-950/60 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/25 hover:bg-[#D6E8F8] font-semibold'
-              }`}
-            >
-              {activeTab === 'generate' && (
-                <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-white" />
-              )}
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>Generate Bill</span>
-            </button>
-
-            <button
-              onClick={() => handleTabChange('queue')}
-              className={`w-full relative flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs transition-all ${
-                activeTab === 'queue'
-                  ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
-              }`}
-            >
-              {activeTab === 'queue' && (
-                <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#006EC4] dark:bg-sky-400" />
-              )}
-              <span className="flex items-center gap-2.5">
-                <Clock className="w-4 h-4 shrink-0" />
-                <span>Approval Queue</span>
-              </span>
-              {pendingBills.length > 0 && (
-                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#006EC4] text-white">
-                  {pendingBills.length}
-                </span>
-              )}
-            </button>
-
-            <button
-              onClick={() => handleTabChange('inventory')}
-              className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
-                activeTab === 'inventory'
-                  ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
-              }`}
-            >
-              {activeTab === 'inventory' && (
-                <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#006EC4] dark:bg-sky-400" />
-              )}
-              <Box className="w-4 h-4 shrink-0" />
-              <span>ERP Inventory &amp; Ledger</span>
-            </button>
-
-            <button
-              onClick={() => handleTabChange('history')}
-              className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
-                activeTab === 'history'
-                  ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
-              }`}
-            >
-              {activeTab === 'history' && (
-                <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#006EC4] dark:bg-sky-400" />
-              )}
-              <FileText className="w-4 h-4 shrink-0" />
-              <span>Production Bills History</span>
-            </button>
-
-
-            <button
-              onClick={() => handleTabChange('workers')}
-              className={`w-full relative flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs transition-all ${
-                activeTab === 'workers'
-                  ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
-              }`}
-            >
-              {activeTab === 'workers' && (
-                <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#006EC4] dark:bg-sky-400" />
-              )}
-              <span className="flex items-center gap-2.5">
-                <UserCheck className="w-4 h-4 shrink-0" />
-                <span>Worker Management</span>
-              </span>
-              <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-white/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                {workers.length}
-              </span>
-            </button>
-
-            <button
-              onClick={() => handleTabChange('masters')}
-              className={`w-full relative flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs transition-all ${
-                activeTab === 'masters'
-                  ? 'bg-[#C1DCF5] dark:bg-sky-900/50 text-[#006EC4] dark:text-sky-300 font-semibold'
-                  : 'text-slate-700 dark:text-slate-300 hover:bg-[#C9E2F7]/60 dark:hover:bg-slate-800/60 font-medium'
-              }`}
-            >
-              {activeTab === 'masters' && (
-                <span className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-[#006EC4] dark:bg-sky-400" />
-              )}
-              <Layers className="w-4 h-4 shrink-0" />
-              <span>BOM &amp; Product Masters</span>
-            </button>
-          </nav>
-        </div>
-
-        <div className="space-y-3 pt-4 border-t border-[#BFD8EE] dark:border-slate-800">
-          <button
-            onClick={handleLogout}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400 transition-colors"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Sign Out ({currentUser?.username || 'Admin'})</span>
-          </button>
-
-          <div className="bg-[#C5DEF3] dark:bg-slate-800 p-1 rounded-xl grid grid-cols-2 gap-1">
-            <button
-              type="button"
-              onClick={() => toggleTheme(false)}
-              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-all ${
-                !isDarkMode ? 'bg-[#006EC4] text-white shadow-sm' : 'text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              <Sun className="w-3.5 h-3.5" />
-              <span>Light</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleTheme(true)}
-              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-all ${
-                isDarkMode ? 'bg-[#006EC4] text-white shadow-sm' : 'text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              <Moon className="w-3.5 h-3.5" />
-              <span>Dark</span>
-            </button>
+            <div className="bg-[#C5DEF3] dark:bg-slate-800 p-1 rounded-xl grid grid-cols-2 gap-1">
+              <button
+                type="button"
+                onClick={() => toggleTheme(false)}
+                className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-all ${
+                  !isDarkMode ? 'bg-[#006EC4] text-white shadow-sm' : 'text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5" />
+                <span>Light</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleTheme(true)}
+                className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-medium transition-all ${
+                  isDarkMode ? 'bg-[#006EC4] text-white shadow-sm' : 'text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5" />
+                <span>Dark</span>
+              </button>
+            </div>
           </div>
         </div>
       </aside>
@@ -1871,7 +2001,7 @@ export default function AdminPortalPage() {
 
               <div className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 shadow-ims-card relative overflow-hidden">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Official DB Revenue</span>
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Revenue</span>
                   <div className="w-9 h-9 rounded-xl bg-[#E6F7FF] dark:bg-sky-950/70 text-[#06B6D4] flex items-center justify-center">
                     <DollarSign className="w-4 h-4" />
                   </div>
@@ -2479,21 +2609,21 @@ export default function AdminPortalPage() {
         )}
 
 
-        {/* TAB 3: BILLS HISTORY — Figma PNG 8 Table Card */}
+        {/* TAB 3: BILLS HISTORY — Customer Ledger & AR Statement */}
         {activeTab === 'history' && (
-          <div className="bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-ims-card space-y-4">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-1">
+          <div className="bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-ims-card space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-1">
               <div>
                 <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <FileText className="w-5 h-5 text-[#006EC4]" />
-                  Official ERP Production Bills
+                  Official ERP Production Bills &amp; Customer Ledger
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Approved commercial bills with full material breakdown, GST invoices, and production costing.
+                  Complete customer ledger, Cash / Online collection tracking, and outstanding balance statement.
                 </p>
               </div>
 
-              {/* Search & Status Filter */}
+              {/* Search & Filters */}
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
                 <div className="relative flex-1 sm:w-64">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -2501,25 +2631,36 @@ export default function AdminPortalPage() {
                     type="text"
                     value={billSearch}
                     onChange={(e) => setBillSearch(e.target.value)}
-                    placeholder="Search bill, client, worker..."
-                    className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] pl-9 pr-3.5 py-2 text-xs text-slate-900 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-[#006EC4] transition shadow-xs"
+                    placeholder="Search client, bill#, phone..."
+                    className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] pl-9 pr-8 py-2 text-xs text-slate-900 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-[#006EC4] transition shadow-xs"
                   />
+                  {billSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setBillSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs p-1"
+                      title="Clear search"
+                    >
+                      ✕
+                    </button>
+                  )}
                 </div>
 
+                {/* Status Filter Pills */}
                 <div className="inline-flex items-center gap-1 bg-[#F4F6F9] dark:bg-slate-900 p-1 rounded-[10px] border border-slate-200/80 dark:border-slate-800 text-xs shrink-0 self-start sm:self-auto">
                   <button
                     onClick={() => setBillStatusFilter('ALL')}
-                    className={`px-3 py-1.5 rounded-lg font-medium transition ${
+                    className={`px-2.5 py-1 rounded-lg font-medium transition ${
                       billStatusFilter === 'ALL'
                         ? 'bg-[#006EC4] text-white shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    All
+                    All Status
                   </button>
                   <button
                     onClick={() => setBillStatusFilter('APPROVED')}
-                    className={`px-3 py-1.5 rounded-lg font-medium transition ${
+                    className={`px-2.5 py-1 rounded-lg font-medium transition ${
                       billStatusFilter === 'APPROVED'
                         ? 'bg-[#006EC4] text-white shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -2529,7 +2670,7 @@ export default function AdminPortalPage() {
                   </button>
                   <button
                     onClick={() => setBillStatusFilter('REJECTED')}
-                    className={`px-3 py-1.5 rounded-lg font-medium transition ${
+                    className={`px-2.5 py-1 rounded-lg font-medium transition ${
                       billStatusFilter === 'REJECTED'
                         ? 'bg-[#006EC4] text-white shadow-xs'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -2538,111 +2679,354 @@ export default function AdminPortalPage() {
                     Rejected
                   </button>
                 </div>
+
+                {/* Payment Filter Pills */}
+                <div className="inline-flex items-center gap-1 bg-[#F4F6F9] dark:bg-slate-900 p-1 rounded-[10px] border border-slate-200/80 dark:border-slate-800 text-xs shrink-0 self-start sm:self-auto">
+                  <button
+                    onClick={() => setBillPaymentFilter('ALL')}
+                    className={`px-2.5 py-1 rounded-lg font-medium transition ${
+                      billPaymentFilter === 'ALL'
+                        ? 'bg-[#006EC4] text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    All Pay
+                  </button>
+                  <button
+                    onClick={() => setBillPaymentFilter('DUE')}
+                    className={`px-2.5 py-1 rounded-lg font-medium transition ${
+                      billPaymentFilter === 'DUE'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'text-amber-600 dark:text-amber-400 hover:text-amber-700'
+                    }`}
+                  >
+                    Due Only
+                  </button>
+                  <button
+                    onClick={() => setBillPaymentFilter('PAID')}
+                    className={`px-2.5 py-1 rounded-lg font-medium transition ${
+                      billPaymentFilter === 'PAID'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-emerald-600 dark:text-emerald-400 hover:text-emerald-700'
+                    }`}
+                  >
+                    Fully Paid
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Bills Table */}
-            <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800 ims-scrollbar">
+            {/* Customer Statement Rollup Card (Automatically displays when searching customer) */}
+            {billSearch.trim().length > 0 && (
+              <div className="p-4 sm:p-5 rounded-2xl bg-[#EEF5FC]/70 dark:bg-sky-950/30 border border-[#006EC4]/30 space-y-3 shadow-xs animate-in fade-in duration-150">
+                <div className="flex items-center justify-between flex-wrap gap-2 pb-2.5 border-b border-[#006EC4]/20">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#006EC4] animate-pulse"></span>
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                      Customer Ledger Statement: &ldquo;{billSearch.trim()}&rdquo;
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white dark:bg-slate-900 text-[#006EC4] dark:text-sky-300 border border-[#006EC4]/30 font-mono">
+                      {customerStatementSummary.count} Bills Found
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBillSearch('')}
+                    className="text-xs font-semibold text-[#006EC4] dark:text-sky-300 hover:underline flex items-center gap-1"
+                  >
+                    <span>✕ Clear Customer Search</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono">
+                  <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                    <span className="text-slate-400 uppercase text-[10px] font-sans block">Total Billed</span>
+                    <span className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white block mt-0.5">
+                      ₹{customerStatementSummary.totalBilled.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-sans block mt-0.5">
+                      Across {customerStatementSummary.count} bill(s)
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                    <span className="text-emerald-600 dark:text-emerald-400 uppercase text-[10px] font-sans block font-semibold">
+                      Cash Received
+                    </span>
+                    <span className="text-base sm:text-lg font-extrabold text-emerald-600 dark:text-emerald-400 block mt-0.5">
+                      ₹{customerStatementSummary.totalCash.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-sans block mt-0.5">In cash register</span>
+                  </div>
+
+                  <div className="p-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                    <span className="text-sky-600 dark:text-sky-400 uppercase text-[10px] font-sans block font-semibold">
+                      Online / UPI Received
+                    </span>
+                    <span className="text-base sm:text-lg font-extrabold text-sky-600 dark:text-sky-400 block mt-0.5">
+                      ₹{customerStatementSummary.totalOnline.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-sans block mt-0.5">Bank / UPI Transfer</span>
+                  </div>
+
+                  <div className={`p-3 rounded-xl border ${
+                    customerStatementSummary.totalBalanceDue > 0
+                      ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800'
+                      : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800'
+                  }`}>
+                    <span className={`uppercase text-[10px] font-sans block font-bold ${
+                      customerStatementSummary.totalBalanceDue > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'
+                    }`}>
+                      {customerStatementSummary.totalBalanceDue > 0 ? 'Total Outstanding Due' : 'Customer Account Balance'}
+                    </span>
+                    <span className={`text-base sm:text-lg font-extrabold block mt-0.5 ${
+                      customerStatementSummary.totalBalanceDue > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'
+                    }`}>
+                      ₹{customerStatementSummary.totalBalanceDue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                    <span className={`text-[10px] font-sans block mt-0.5 font-semibold ${
+                      customerStatementSummary.totalBalanceDue > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
+                    }`}>
+                      {customerStatementSummary.totalBalanceDue > 0
+                        ? `⚠️ Due across ${customerStatementSummary.dueCount} bill(s)`
+                        : '✓ All bills cleared & fully paid'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Desktop Table View (Hidden on mobile phones, visible on md and up) */}
+            <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-800 ims-scrollbar">
               <table className="w-full text-xs text-left">
                 <thead className="bg-[#F4F6F9] dark:bg-slate-950/80 text-slate-600 dark:text-slate-400 font-semibold text-xs border-b border-slate-200/80 dark:border-slate-800">
                   <tr>
-                    <th className="px-4 py-3">Bill Number</th>
-                    <th className="px-4 py-3">Product</th>
-                    <th className="px-4 py-3">Customer</th>
-                    <th className="px-4 py-3">Created By</th>
-                    <th className="px-4 py-3 text-right">Selling Price</th>
-                    <th className="px-4 py-3 text-right">GST</th>
-                    <th className="px-4 py-3 text-right">Final Total</th>
-                    <th className="px-4 py-3">Status &amp; Approved By</th>
-                    <th className="px-4 py-3 text-center">Inspect</th>
+                    <th className="px-3.5 py-3">Bill # &amp; Date</th>
+                    <th className="px-3.5 py-3">Customer &amp; Item Built</th>
+                    <th className="px-3.5 py-3 text-right">Bill Total</th>
+                    <th className="px-3.5 py-3 text-right">Cash Paid</th>
+                    <th className="px-3.5 py-3 text-right">Online / UPI</th>
+                    <th className="px-3.5 py-3 text-right">Balance Due</th>
+                    <th className="px-3.5 py-3 text-center">Status</th>
+                    <th className="px-3.5 py-3 text-center">Actions</th>
                   </tr>
                 </thead>
 
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 font-mono">
                   {filteredAllBills.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="px-4 py-12 text-center text-slate-400 font-sans">
-                        Nothing found — No official bills match the selected filter.
+                      <td colSpan={8} className="px-4 py-12 text-center text-slate-400 font-sans">
+                        Nothing found — No official bills match the selected customer/filter.
                       </td>
                     </tr>
                   ) : (
-                    filteredAllBills.map((bill, bIdx) => (
-                      <tr key={bill.id ? `${bill.id}-${bIdx}` : `history-bill-${bIdx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition">
-                        <td className="px-4 py-3 font-bold text-[#006EC4] dark:text-sky-400 whitespace-nowrap">
-                          #{bill.bill_number}
-                        </td>
-                        <td className="px-4 py-3 font-sans font-medium text-slate-900 dark:text-slate-200">
-                          {bill.product_name}
-                        </td>
-                        <td className="px-4 py-3 font-sans text-slate-600 dark:text-slate-300">
-                          {bill.customer_name}
-                        </td>
-                        <td className="px-4 py-3 font-sans text-slate-500 dark:text-slate-400">
-                          @{bill.worker_username}
-                        </td>
-                        <td className="px-4 py-3 text-right text-slate-700 dark:text-slate-300">
-                          ₹{parseFloat(bill.selling_price_inr?.toString() || '0').toFixed(2)}
-                        </td>
-                        <td className="px-4 py-3 text-right text-slate-500 dark:text-slate-400">
-                          ₹{parseFloat(bill.gst_amount_inr?.toString() || '0').toFixed(2)}
-                        </td>
-                        <td className="px-4 py-3 text-right font-bold text-slate-900 dark:text-emerald-400">
-                          ₹{parseFloat(bill.final_total_inr?.toString() || '0').toFixed(2)}
-                        </td>
-                        <td className="px-4 py-3 font-sans">
-                          {bill.status === 'APPROVED' ? (
-                            <div className="flex flex-col items-start gap-1">
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20">
-                                Approved
-                              </span>
-                              <span className="text-[11px] text-emerald-600 dark:text-emerald-300 font-mono">
-                                by @{bill.decided_by_username || 'admin'}
-                              </span>
-                            </div>
-                          ) : bill.status === 'REJECTED' ? (
-                            <div className="flex flex-col items-start gap-1">
-                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-600 border border-rose-200 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/20">
-                                Rejected
-                              </span>
-                              <span className="text-[11px] text-rose-600 dark:text-rose-300 font-mono">
-                                by @{bill.decided_by_username || 'admin'}
-                              </span>
-                            </div>
-                          ) : (
-                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20">
-                              Pending
+                    filteredAllBills.map((bill, bIdx) => {
+                      const f = getBillFinancials(bill);
+
+                      return (
+                        <tr key={bill.id ? `${bill.id}-${bIdx}` : `history-bill-${bIdx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/30 transition">
+                          <td className="px-3.5 py-3 whitespace-nowrap">
+                            <span className="font-bold text-[#006EC4] dark:text-sky-400 block">
+                              #{bill.bill_number}
                             </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-center">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              onClick={() => {
-                                setInspectBill(bill);
-                                setShowInspectModal(true);
-                              }}
-                              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-[#006EC4] transition"
-                              title="Inspect bill items"
-                            >
-                              <Eye className="w-4 h-4" />
-                            </button>
-                            {bill.status === 'APPROVED' && (
+                            <span className="text-[11px] text-slate-400 font-sans block mt-0.5">
+                              {new Date(bill.created_at).toLocaleDateString()}
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-3">
+                            <span className="font-sans font-bold text-slate-900 dark:text-white block">
+                              {bill.customer_name}
+                            </span>
+                            <span className="text-[11px] font-sans text-slate-500 dark:text-slate-400 block mt-0.5">
+                              {bill.product_name}
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                            <span className="font-bold text-slate-900 dark:text-white text-xs block">
+                              ₹{f.finalTotal.toFixed(2)}
+                            </span>
+                            <span className="text-[10px] text-slate-400 font-sans block">
+                              GST ({bill.gst_rate}%)
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-3 text-right whitespace-nowrap font-bold text-emerald-600 dark:text-emerald-400">
+                            {f.cashAmount > 0 ? `₹${f.cashAmount.toFixed(2)}` : <span className="text-slate-300 dark:text-slate-600 font-normal">-</span>}
+                          </td>
+                          <td className="px-3.5 py-3 text-right whitespace-nowrap font-bold text-sky-600 dark:text-sky-400">
+                            {f.onlineAmount > 0 ? `₹${f.onlineAmount.toFixed(2)}` : <span className="text-slate-300 dark:text-slate-600 font-normal">-</span>}
+                          </td>
+                          <td className="px-3.5 py-3 text-right whitespace-nowrap">
+                            <span className={`font-bold block ${f.balanceDue > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                              ₹{f.balanceDue.toFixed(2)}
+                            </span>
+                            <span className={`inline-block px-1.5 py-0.2 text-[9px] rounded font-sans font-bold uppercase mt-0.5 ${
+                              f.balanceDue > 0
+                                ? 'bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-950/40'
+                                : 'bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-950/40'
+                            }`}>
+                              {f.balanceDue > 0 ? 'Due' : 'Cleared ✓'}
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-3 text-center font-sans whitespace-nowrap">
+                            <div className="flex flex-col items-center gap-1">
+                              {bill.status === 'APPROVED' ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400">
+                                  Approved
+                                </span>
+                              ) : bill.status === 'REJECTED' ? (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-600 border border-rose-200 dark:bg-rose-500/10 dark:text-rose-400">
+                                  Rejected
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-400">
+                                  Pending
+                                </span>
+                              )}
+                              {bill.decided_by_username && (
+                                <span className="text-[10px] text-slate-400 font-mono">
+                                  @{bill.decided_by_username}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-3 text-center whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
                               <button
-                                onClick={() => openAndPrintTaxInvoice(bill, 'Duplicate Copy')}
-                                className="px-3 py-1.5 rounded-lg bg-[#006EC4] hover:bg-[#005A9E] text-white font-sans font-medium text-[11px] flex items-center gap-1 shadow-sm transition"
-                                title="Download / Print Vishawkarma Steel Udyog Tax Invoice"
+                                onClick={() => {
+                                  setInspectBill(bill);
+                                  setShowInspectModal(true);
+                                }}
+                                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-[#006EC4] transition"
+                                title="Inspect bill details & payment split"
                               >
-                                <Printer className="w-3.5 h-3.5" />
-                                <span>Download Bill</span>
+                                <Eye className="w-4 h-4" />
                               </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))
+                              {bill.status === 'APPROVED' && (
+                                <button
+                                  onClick={() => openAndPrintTaxInvoice(bill, 'Duplicate Copy')}
+                                  className="px-2.5 py-1.5 rounded-lg bg-[#006EC4] hover:bg-[#005A9E] text-white font-sans font-medium text-[11px] flex items-center gap-1 shadow-xs transition"
+                                  title="Download / Print Vishawkarma Steel Udyog Tax Invoice"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  <span>Invoice</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
+            </div>
+
+            {/* Mobile Cards View (Visible on phones below md, hides the wide table) */}
+            <div className="md:hidden space-y-3">
+              {filteredAllBills.length === 0 ? (
+                <div className="p-8 text-center text-slate-400 text-xs bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800">
+                  Nothing found — No bills match the selected customer/filter.
+                </div>
+              ) : (
+                filteredAllBills.map((bill, bIdx) => {
+                  const f = getBillFinancials(bill);
+
+                  return (
+                    <div
+                      key={bill.id ? `mob-${bill.id}-${bIdx}` : `mob-bill-${bIdx}`}
+                      className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-3"
+                    >
+                      {/* Card Header: Bill # and Status */}
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-[#006EC4] dark:text-sky-400 font-mono text-xs">
+                            #{bill.bill_number}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            bill.status === 'APPROVED'
+                              ? 'bg-emerald-50 text-emerald-600 border border-emerald-200 dark:bg-emerald-950/40'
+                              : bill.status === 'REJECTED'
+                              ? 'bg-rose-50 text-rose-600 border border-rose-200 dark:bg-rose-950/40'
+                              : 'bg-amber-50 text-amber-600 border border-amber-200 dark:bg-amber-950/40'
+                          }`}>
+                            {bill.status}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-slate-400">
+                          {new Date(bill.created_at).toLocaleDateString()}
+                        </span>
+                      </div>
+
+                      {/* Customer & Product details */}
+                      <div>
+                        <p className="font-bold text-slate-900 dark:text-white text-xs">{bill.customer_name}</p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{bill.product_name}</p>
+                      </div>
+
+                      {/* 3-Cell Financial Breakdown Strip */}
+                      <div className="grid grid-cols-3 gap-2 p-2.5 rounded-lg bg-[#F8FAFC] dark:bg-slate-950 border border-slate-200/60 dark:border-slate-800 text-xs font-mono">
+                        <div>
+                          <span className="text-slate-400 text-[10px] font-sans uppercase block">Total Bill</span>
+                          <span className="font-bold text-slate-900 dark:text-white block mt-0.5">
+                            ₹{f.finalTotal.toFixed(2)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-emerald-600 dark:text-emerald-400 text-[10px] font-sans uppercase block font-semibold">
+                            Received
+                          </span>
+                          <span className="font-bold text-emerald-600 dark:text-emerald-400 block mt-0.5">
+                            ₹{f.totalPaid.toFixed(2)}
+                          </span>
+                          <span className="text-[9px] text-slate-400 font-sans block">
+                            C:₹{f.cashAmount.toFixed(0)} | U:₹{f.onlineAmount.toFixed(0)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className={`text-[10px] font-sans uppercase block font-bold ${
+                            f.balanceDue > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
+                          }`}>
+                            Balance Due
+                          </span>
+                          <span className={`font-bold block mt-0.5 ${
+                            f.balanceDue > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'
+                          }`}>
+                            ₹{f.balanceDue.toFixed(2)}
+                          </span>
+                          <span className={`text-[9px] font-bold block uppercase ${
+                            f.balanceDue > 0 ? 'text-amber-600' : 'text-emerald-600'
+                          }`}>
+                            {f.balanceDue > 0 ? 'Pending' : 'Cleared ✓'}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Action buttons */}
+                      <div className="flex items-center justify-end gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                        <button
+                          onClick={() => {
+                            setInspectBill(bill);
+                            setShowInspectModal(true);
+                          }}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition flex items-center gap-1"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Inspect</span>
+                        </button>
+                        {bill.status === 'APPROVED' && (
+                          <button
+                            onClick={() => openAndPrintTaxInvoice(bill, 'Duplicate Copy')}
+                            className="px-3 py-1.5 rounded-lg bg-[#006EC4] hover:bg-[#005A9E] text-white text-xs font-medium transition flex items-center gap-1 shadow-xs"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            <span>Tax Invoice</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         )}
@@ -2650,7 +3034,7 @@ export default function AdminPortalPage() {
 
         {/* TAB GENERATE BILL: Manufacturing Production Order Form */}
         {activeTab === 'generate' && (
-          <form onSubmit={handleSubmitAdminBill} className="max-w-4xl mx-auto space-y-6">
+          <form onSubmit={handleSubmitAdminBill} onKeyDown={handleFormKeyDownAdvance} className="max-w-4xl mx-auto space-y-6">
             <div className="bg-white dark:bg-[#152036] border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-ims-card">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-4 mb-5 border-b border-slate-100 dark:border-slate-800">
                 <div>
@@ -2725,75 +3109,82 @@ export default function AdminPortalPage() {
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">Transport &amp; Bill Type</label>
                       <button
                         type="button"
-                        onClick={() => setShowAddTransportInput(!showAddTransportInput)}
-                        className="text-[10px] text-[#006EC4] dark:text-sky-400 hover:underline font-semibold"
+                        onClick={() => {
+                          setShowAddTransportInput(!showAddTransportInput);
+                          setNewTransportModeInput('');
+                        }}
+                        className={`text-[10px] font-semibold hover:underline ${
+                          showAddTransportInput
+                            ? 'text-rose-500 hover:text-rose-600'
+                            : 'text-[#006EC4] dark:text-sky-400'
+                        }`}
                       >
-                        {showAddTransportInput ? 'Close' : '+ Add Mode'}
+                        {showAddTransportInput ? '✕ Cancel' : '+ Add Mode'}
                       </button>
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
-                      <select
-                        value={transportMode}
-                        onChange={(e) => {
-                          if (e.target.value === '__ADD_NEW__') {
-                            setShowAddTransportInput(true);
-                            setNewTransportModeInput('');
-                          } else {
-                            setTransportMode(e.target.value);
-                          }
-                        }}
-                        className="w-full px-2 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs"
-                      >
-                        {transportModes.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                        <option value="__ADD_NEW__">Other / Add New...</option>
-                      </select>
-                      <select value={invoiceType} onChange={(e) => setInvoiceType(e.target.value)} className="w-full px-2 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs">
-                        <option value="Credit">Credit</option>
-                        <option value="Cash">Cash</option>
-                      </select>
-                    </div>
-
-                    {showAddTransportInput && (
-                      <div className="mt-1.5 p-2 bg-[#EEF5FC] dark:bg-sky-950/40 rounded-[10px] border border-[#006EC4]/30 space-y-1.5 animate-in fade-in">
-                        <div className="flex items-center justify-between text-[11px] font-semibold text-[#006EC4] dark:text-sky-300">
-                          <span>Add New Transport Mode</span>
-                          <button
-                            type="button"
-                            onClick={() => setShowAddTransportInput(false)}
-                            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                        <div className="flex items-center gap-1.5">
+                      {showAddTransportInput ? (
+                        <div className="relative flex items-center">
                           <input
                             type="text"
                             autoFocus
+                            data-custom-transport-input="true"
                             value={newTransportModeInput}
                             onChange={(e) => setNewTransportModeInput(e.target.value)}
-                            placeholder="e.g. By Train, Courier, Tempo"
-                            className="flex-1 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#006EC4]"
+                            placeholder="Type & press Enter..."
+                            className="w-full pl-2.5 pr-7 py-2.5 bg-white dark:bg-slate-900 border-2 border-[#006EC4] rounded-[10px] text-slate-900 dark:text-slate-100 text-xs focus:outline-none shadow-xs font-medium"
                             onKeyDown={(e) => {
                               if (e.key === 'Enter') {
                                 e.preventDefault();
+                                e.stopPropagation();
                                 handleAddCustomTransport();
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setShowAddTransportInput(false);
+                                setNewTransportModeInput('');
                               }
                             }}
                           />
                           <button
                             type="button"
-                            onClick={handleAddCustomTransport}
-                            className="px-3 py-1.5 bg-[#006EC4] hover:bg-[#005A9E] text-white rounded-md text-xs font-medium transition"
+                            onClick={() => {
+                              setShowAddTransportInput(false);
+                              setNewTransportModeInput('');
+                            }}
+                            className="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs p-0.5"
+                            title="Cancel (Esc)"
                           >
-                            Add
+                            ✕
                           </button>
                         </div>
-                      </div>
-                    )}
+                      ) : (
+                        <select
+                          value={transportMode}
+                          onChange={(e) => {
+                            if (e.target.value === '__ADD_NEW__') {
+                              setShowAddTransportInput(true);
+                              setNewTransportModeInput('');
+                            } else {
+                              setTransportMode(e.target.value);
+                            }
+                          }}
+                          className="w-full px-2 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs"
+                        >
+                          {transportModes.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                          <option value="__ADD_NEW__">+ Other / Add New...</option>
+                        </select>
+                      )}
+
+                      <select value={invoiceType} onChange={(e) => setInvoiceType(e.target.value)} className="w-full px-2 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-[10px] text-slate-900 dark:text-slate-100 text-xs">
+                        <option value="Credit">Credit</option>
+                        <option value="Cash">Cash</option>
+                      </select>
+                    </div>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Vehicle Number</label>
@@ -2920,8 +3311,8 @@ export default function AdminPortalPage() {
                       </div>
 
                       {/* Parent Item Built Configuration */}
-                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-white dark:bg-slate-950 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800">
-                        <div>
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 bg-white dark:bg-slate-950 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800">
+                        <div className="sm:col-span-5 lg:col-span-6">
                           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                             Item Built / Product <span className="text-red-500">*</span>
                           </label>
@@ -2932,26 +3323,22 @@ export default function AdminPortalPage() {
                               ...products.map((p) => ({
                                 value: p.id,
                                 label: p.name,
-                                badge: p.frame_formula_type === 'DOOR_2L_PLUS_B' ? '(2L+B)' : p.frame_formula_type === 'WINDOW_2_L_PLUS_B' ? '2(L+B)' : 'Custom',
-                                sublabel: p.frame_formula_type === 'DOOR_2L_PLUS_B' ? 'Rule: (2L+B)' : p.frame_formula_type === 'WINDOW_2_L_PLUS_B' ? 'Rule: 2(L+B)' : 'Custom',
                               })),
                               {
                                 value: 'DIRECT',
                                 label: 'Direct Item (Hardware / Paint / Other)',
-                                badge: 'Direct',
                               },
                               {
                                 value: 'OTHER',
                                 label: 'Other / Add New Product...',
-                                badge: '+ New',
                               },
                             ]}
                             placeholder="Select product..."
-                            searchPlaceholder="Type to search product or formula..."
+                            searchPlaceholder="Type to search product..."
                           />
                         </div>
 
-                        <div>
+                        <div className="sm:col-span-2 lg:col-span-2">
                           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                             Units / Pcs Built
                           </label>
@@ -2967,7 +3354,7 @@ export default function AdminPortalPage() {
                         </div>
 
                         {!isDirectItem ? (
-                          <div>
+                          <div className="sm:col-span-3 lg:col-span-2">
                             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                               Dimensions (L × B ft)
                             </label>
@@ -2993,12 +3380,12 @@ export default function AdminPortalPage() {
                             </div>
                           </div>
                         ) : (
-                          <div className="flex items-center text-xs text-slate-400 pt-5">
+                          <div className="sm:col-span-3 lg:col-span-2 flex items-center text-xs text-slate-400 pt-5">
                             Direct material consumption
                           </div>
                         )}
 
-                        <div>
+                        <div className="sm:col-span-2 lg:col-span-2">
                           <label className="block text-xs font-semibold text-[#006EC4] dark:text-sky-400 mb-1">
                             Item Selling Price (₹)
                           </label>
@@ -3230,46 +3617,11 @@ export default function AdminPortalPage() {
 
               {/* Payment Mode Collection Breakdown (Cash, Online, Balance Due) */}
               <div className="mt-4 p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-3.5 shadow-sm">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <DollarSign className="w-4 h-4 text-[#006EC4]" />
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
-                      Payment Collection &amp; Settlement (Cash / Online / Due)
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[11px] text-slate-400">Quick Fill:</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCashAmount(finalTotalInr.toFixed(2));
-                        setOnlineAmount('');
-                      }}
-                      className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 transition"
-                    >
-                      All Cash
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOnlineAmount(finalTotalInr.toFixed(2));
-                        setCashAmount('');
-                      }}
-                      className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/40 text-[#006EC4] dark:text-sky-300 border border-sky-200 dark:border-sky-800 transition"
-                    >
-                      All Online / UPI
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCashAmount('');
-                        setOnlineAmount('');
-                      }}
-                      className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition"
-                    >
-                      Full Credit / Unpaid
-                    </button>
-                  </div>
+                <div className="flex items-center gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
+                  <DollarSign className="w-4 h-4 text-[#006EC4]" />
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                    Payment Collection &amp; Settlement (Cash / Online / Due)
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -4227,34 +4579,37 @@ export default function AdminPortalPage() {
               </div>
             </div>
 
-            {inspectBill.invoice_details && (inspectBill.invoice_details.cash_amount !== undefined || inspectBill.invoice_details.online_amount !== undefined) && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#EEF5FC]/60 dark:bg-slate-950 p-3.5 rounded-2xl border border-[#006EC4]/25 text-xs font-mono">
-                <div>
-                  <span className="text-slate-400 text-[10px] uppercase">Cash Collected</span>
-                  <p className="font-bold text-emerald-600 dark:text-emerald-400">
-                    ₹{parseFloat(inspectBill.invoice_details.cash_amount || '0').toFixed(2)}
-                  </p>
+            {(() => {
+              const fin = getBillFinancials(inspectBill);
+              return (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#EEF5FC]/60 dark:bg-slate-950 p-3.5 rounded-2xl border border-[#006EC4]/25 text-xs font-mono">
+                  <div>
+                    <span className="text-slate-400 text-[10px] uppercase font-sans">Cash Collected</span>
+                    <p className="font-bold text-emerald-600 dark:text-emerald-400">
+                      ₹{fin.cashAmount.toFixed(2)}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[10px] uppercase font-sans">Online / UPI</span>
+                    <p className="font-bold text-sky-600 dark:text-sky-400">
+                      ₹{fin.onlineAmount.toFixed(2)}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[10px] uppercase font-sans">Total Paid</span>
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      ₹{fin.totalPaid.toFixed(2)}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[10px] uppercase font-sans">Balance Due</span>
+                    <p className={`font-bold ${fin.balanceDue > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                      {fin.balanceDue > 0 ? `₹${fin.balanceDue.toFixed(2)}` : 'Fully Paid ✓'}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-slate-400 text-[10px] uppercase">Online / UPI</span>
-                  <p className="font-bold text-sky-600 dark:text-sky-400">
-                    ₹{parseFloat(inspectBill.invoice_details.online_amount || '0').toFixed(2)}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-slate-400 text-[10px] uppercase">Total Paid</span>
-                  <p className="font-bold text-slate-900 dark:text-white">
-                    ₹{parseFloat(inspectBill.invoice_details.total_paid || '0').toFixed(2)}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-slate-400 text-[10px] uppercase">Balance Due</span>
-                  <p className={`font-bold ${parseFloat(inspectBill.invoice_details.balance_due || '0') > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                    {parseFloat(inspectBill.invoice_details.balance_due || '0') > 0 ? `₹${parseFloat(inspectBill.invoice_details.balance_due).toFixed(2)}` : 'Fully Paid ✓'}
-                  </p>
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             {inspectBill.rejection_reason && (
               <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 text-xs text-rose-600 dark:text-rose-400">

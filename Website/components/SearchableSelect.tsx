@@ -85,6 +85,7 @@ export default function SearchableSelect({
       {/* Trigger Button */}
       <button
         type="button"
+        data-searchable-select-trigger="true"
         disabled={disabled}
         onClick={() => setIsOpen(!isOpen)}
         className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-[#006EC4] dark:hover:border-[#006EC4] rounded-lg text-left text-xs transition flex items-center justify-between gap-1.5 focus:outline-none focus:ring-1 focus:ring-[#006EC4] disabled:opacity-50 disabled:cursor-not-allowed shadow-xs"
@@ -115,15 +116,27 @@ export default function SearchableSelect({
 
       {/* Dropdown Popover */}
       {isOpen && (
-        <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-white dark:bg-[#152036] border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden animate-in fade-in duration-100 text-xs">
+        <div className="absolute left-0 top-full mt-1 z-50 w-full min-w-full sm:min-w-[380px] max-w-[90vw] bg-white dark:bg-[#152036] border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden animate-in fade-in duration-100 text-xs">
           {/* Search Box */}
           <div className="p-2 border-b border-slate-100 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950 flex items-center gap-1.5">
             <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <input
               ref={searchInputRef}
+              data-searchable-select-input="true"
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (filteredOptions.length > 0) {
+                    handleSelect(filteredOptions[0].value);
+                  }
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setIsOpen(false);
+                }
+              }}
               placeholder={searchPlaceholder}
               className="w-full bg-transparent text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none"
             />
@@ -139,7 +152,7 @@ export default function SearchableSelect({
           </div>
 
           {/* Options List */}
-          <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/40 ims-scrollbar">
+          <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/40 ims-scrollbar">
             {filteredOptions.length === 0 ? (
               <div className="p-3 text-center text-slate-400 text-xs">
                 No matching items found
@@ -152,21 +165,21 @@ export default function SearchableSelect({
                     key={opt.value}
                     type="button"
                     onClick={() => handleSelect(opt.value)}
-                    className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition hover:bg-slate-50 dark:hover:bg-slate-800/60 ${
+                    className={`w-full text-left px-3 py-2.5 flex items-center justify-between gap-2.5 transition hover:bg-slate-50 dark:hover:bg-slate-800/60 ${
                       isSelected
                         ? 'bg-[#EEF5FC] dark:bg-sky-950/50 text-[#006EC4] dark:text-sky-300 font-semibold'
                         : 'text-slate-700 dark:text-slate-200'
                     }`}
                   >
-                    <div className="min-w-0 flex items-center gap-1.5">
+                    <div className="min-w-0 flex items-center gap-2 flex-1">
                       {opt.badge && (
                         <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 uppercase shrink-0">
                           {opt.badge}
                         </span>
                       )}
-                      <span className="truncate">{opt.label}</span>
+                      <span className="break-words leading-snug">{opt.label}</span>
                       {opt.sublabel && (
-                        <span className="text-[10px] text-slate-400 font-normal truncate">
+                        <span className="text-[10px] text-slate-400 font-normal shrink-0">
                           ({opt.sublabel})
                         </span>
                       )}
